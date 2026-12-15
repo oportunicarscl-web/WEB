@@ -78,18 +78,18 @@
  async function connect(client,user){
   const endpoint=root.OCGoogleConfig?.endpoint;
   if(!endpoint)throw Error('La conexión con Google todavía no está activada.');
-  if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(endpoint))throw Error('La dirección de conexión Google no es válida.');
+  if(!/^https:\/\/(script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec|[a-z0-9]+\.supabase\.co\/functions\/v1\/sistema)$/.test(endpoint))throw Error('La dirección de conexión Google no es válida.');
   async function call(action,payload={}){
    const {data,error}=await client.auth.getSession();if(error||!data.session?.access_token)throw Error('Inicia sesión nuevamente.');
    const control=new AbortController(),timer=setTimeout(()=>control.abort(),action==='syncMercadoPago'||action==='mailSend'||action==='load'||action==='cartolaImport'||action==='cartolaVoid'||action==='mpActivityImport'?150000:30000);
    try{
     const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...payload,action,token:data.session.access_token}),credentials:'omit',redirect:'follow',referrerPolicy:'no-referrer',signal:control.signal});
-    if(!response.ok)throw Error('Google no respondió correctamente.');
+    if(!response.ok)throw Error('El sistema no respondió correctamente.');
     const result=await response.json();
     // Sesión expulsada por superar 3 sesiones en paralelo (o correo no permitido): se cierra solo en este navegador.
     if(!result.ok&&/^SESION_CERRADA|@oportunicars\.cl/.test(String(result.error||''))){try{await client.auth.signOut({scope:'local'});}catch{}alert(String(result.error).replace(/^SESION_CERRADA:\s*/,''));location.reload();}
     if(!result.ok)throw Error(result.error||'No se pudo guardar.');return result.data;
-   }catch(e){if(e.name==='AbortError')throw Error('Google demoró en responder. Recarga para comprobar si se guardó.');throw e;}
+   }catch(e){if(e.name==='AbortError')throw Error('El sistema demoró en responder. Recarga para comprobar si se guardó.');throw e;}
    finally{clearTimeout(timer);}
   }
   const loaded=await call('load');                       // ← la única consulta grande
