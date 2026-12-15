@@ -9,73 +9,38 @@
 //   directo en el CRM). Los manuales se unen a una ficha existente solo si hay UNA sola coincidencia segura (marca, año y km); si no,
 //   se crea una ficha nueva con vehiculo_id «WEB-<id>».
 // - Un auto que deja de aparecer en la web queda con web_presente = NO; nunca se borra (no publicado ≠ vendido).
+// - Los autos de la vitrina «vendido» quedan con web_estado = VENDIDO; la ficha NO se marca vendida (la venta sale de la caja).
 // - Si la página no responde o no trae autos, no se cambia nada.
 const OC_WEB_BASE='https://oportunicars.cl';
 const OC_WEB_COLS=['web_id','web_url','web_crm_id','web_presente','web_estado','web_actualizado_at','web_titulo','web_transmision','web_combustible','web_carroceria',
  'claxo_precio','claxo_kilometraje','claxo_imagen_url'];
 const OC_WEB_BRANDS=['mercedes benz','mercedes-benz','great wall','land rover','alfa romeo','aston martin','rolls royce','kia motors','mini cooper'];
 
-// ---------- Lectura y análisis de la página (funciones puras, probadas en tests) ----------
-function osWebDecode_(s){
- return String(s||'').replace(/&#x([0-9a-f]+);/gi,(m,h)=>String.fromCharCode(parseInt(h,16))).replace(/&#(\d+);/g,(m,d)=>String.fromCharCode(Number(d)))
-  .replace(/&nbsp;/g,' ').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+// ---------- Lectura de la página (funciones puras, probadas en tests) ----------
+// /stock trae embebida (Next.js, self.__next_f) la lista completa: {"autos":[{slug, marca, modelo, version, anio, km, precio,
+// precioAntes, transmision, combustible, tipo, color, interior, motor, traccion, puertas, equipamiento, descripcion, orden, vendido, fotos}]}.
+// Incluye los disponibles y los marcados vendido:true (vitrina de vendidos).
+function osWebAutos_(html){
+ const h=String(html||''),re=/self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)/g;let m,txt='';
+ while((m=re.exec(h))){try{txt+=JSON.parse('"'+m[1]+'"');}catch(e){}}
+ const i=txt.indexOf('{"autos":[');if(i<0)return null;
+ let depth=0,j=i+9;for(;j<txt.length;j++){const c=txt[j];if(c==='"'){j++;while(j<txt.length&&txt[j]!=='"'){if(txt[j]==='\\')j++;j++;}continue;}if(c==='[')depth++;else if(c===']'){depth--;if(depth===0)break;}}
+ const list=JSON.parse(txt.slice(i+9,j+1));return Array.isArray(list)?list:null;
 }
-// Texto visible, una línea por bloque (sin scripts ni estilos).
-function osWebText_(html){
- return osWebDecode_(String(html||'').replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<style[\s\S]*?<\/style>/gi,' ')
-  .replace(/<(br|\/p|\/div|\/h\d|\/li|\/span|\/dt|\/dd|\/td|\/th|\/a|\/button)[^>]*>/gi,'\n').replace(/<[^>]+>/g,' '))
-  .split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean).join('\n');
-}
-// Códigos de los autos publicados en /stock: claxo-<id> o manual-<id>.
-function osWebSlugs_(html){
- const out=[],seen={},re=/\/autos\/((claxo|manual)-([a-z0-9]{6,40}))(?=["'?#\/\s\\])/gi;let m;
- while((m=re.exec(String(html||'')))){const slug=m[1].toLowerCase();if(!seen[slug]){seen[slug]=1;out.push({slug:slug,kind:m[2].toLowerCase(),key:m[3].toLowerCase()});}}
- return out;
-}
-const osWebNum_=s=>{const n=Number(String(s||'').replace(/[^\d]/g,''));return isFinite(n)&&n>0?n:'';};
-// Busca un valor en el JSON que Next.js deja en la página (self.__next_f / __NEXT_DATA__), probando varios nombres de campo.
-function osWebJson_(html,keys){
- const src=String(html||'').replace(/\\\\"/g,'"').replace(/\\"/g,'"');
- for(let i=0;i<keys.length;i++){const re=new RegExp('"'+keys[i]+'"\\s*:\\s*("([^"]{1,200})"|(-?\\d+(?:\\.\\d+)?))','i'),m=re.exec(src);if(m)return m[2]!==undefined?osWebDecode_(m[2]):m[3];}
- return '';
-}
-// Valor que sigue a una etiqueta visible («Año», «Kilometraje», «Transmisión»…), en la misma línea o en la siguiente.
-function osWebLabel_(text,labels){
- const lines=text.split('\n');
- for(let i=0;i<lines.length;i++){for(let k=0;k<labels.length;k++){const L=labels[k],l=lines[i];
-  const same=new RegExp('^'+L+'\\s*:?\\s*(.+)$','i').exec(l);if(same&&same[1].trim())return same[1].trim();
-  if(new RegExp('^'+L+'\\s*:?$','i').test(l)&&lines[i+1])return lines[i+1].trim();}}
- return '';
-}
-// Separa «Mercedes Benz Clase GLC 220D 2020» en marca, modelo y versión (marcas de dos palabras incluidas).
-function osWebSplitTitle_(title){
- let t=String(title||'').replace(/\s+—\s+OportuniCars.*$/i,'').replace(/\s+-\s+OportuniCars.*$/i,'').trim(),anio='';
- const y=/\s((?:19|20)\d{2})$/.exec(t);if(y){anio=Number(y[1]);t=t.slice(0,y.index).trim();}
- const low=t.toLowerCase(),multi=OC_WEB_BRANDS.find(b=>low.indexOf(b+' ')===0);
- const words=t.split(' '),nb=multi?multi.split(/[\s-]/).length:1,marca=words.slice(0,nb).join(' '),rest=words.slice(nb);
- // «Clase GLC» es el modelo completo en Mercedes; en el resto, el modelo es la primera palabra.
- const nm=/^clase$/i.test(rest[0]||'')&&rest[1]?2:1;
- return {marca:marca,modelo:rest.slice(0,nm).join(' '),version:rest.slice(nm).join(' '),anio:anio,titulo:t};
-}
-// Ficha de un auto a partir del HTML de /autos/<slug>.
-function osWebParse_(html,slug){
- const h=String(html||''),text=osWebText_(h),tm=/<title[^>]*>([\s\S]*?)<\/title>/i.exec(h),title=osWebDecode_(tm?tm[1]:'').trim();
- const t=osWebSplitTitle_(title);
- const marca=osWebJson_(h,['brand','marca','make'])||t.marca,modelo=osWebJson_(h,['model','modelo'])||t.modelo;
- const version=osWebJson_(h,['version','trim','versionName'])||t.version;
- const anio=osWebNum_(osWebJson_(h,['year','anio','año']))||osWebNum_(osWebLabel_(text,['Año']))||t.anio;
- const km=osWebNum_(osWebJson_(h,['mileage','kilometers','km','kilometraje']))||osWebNum_(osWebLabel_(text,['Kilometraje','Kilómetros','Km']));
- // Precio: el primer «$…» de la ficha que no sea cuota mensual (la cuota lleva «/mes»).
- let precio=osWebNum_(osWebJson_(h,['price','precio','listPrice']));
- if(!precio){const re=/\$\s?([\d.]{6,})(?!\s*\/\s*mes)(?![\d.])/g;let m;while((m=re.exec(text))){const after=text.slice(m.index,m.index+m[0].length+8);if(!/\/\s*mes/i.test(after)){precio=osWebNum_(m[1]);break;}}}
- const patente=String(osWebJson_(h,['licensePlate','plate','patente','ppu'])||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
- // Fotos del CRM (pueden venir codificadas dentro de /_next/image?url=…).
- const flat=h.replace(/%3A/gi,':').replace(/%2F/gi,'/'),pr=/(https?:\/\/[a-z0-9.-]+)\/api\/v1\/vehicles\/(\d+)\/photo\/([a-z0-9]+\.(?:jpg|jpeg|png|webp))/gi,photos=[];let p,crm='';
- while((p=pr.exec(flat))){const u=p[1]+'/api/v1/vehicles/'+p[2]+'/photo/'+p[3];crm=crm||p[2];if(photos.indexOf(u)<0)photos.push(u);}
- const estado=/\bvendido\b/i.test(text)&&!/disponible/i.test(text)?'VENDIDO':/\breservado\b/i.test(text)?'RESERVADO':'DISPONIBLE';
- return {slug:slug,url:OC_WEB_BASE+'/autos/'+slug,titulo:t.titulo||title,marca:String(marca||'').trim(),modelo:String(modelo||'').trim(),version:String(version||'').trim(),
-  anio:anio,kilometraje:km,precio:precio,patente:patente,imagen:photos[0]||'',fotos:photos.length,crm:crm,estado:estado,
-  color:osWebLabel_(text,['Color']),transmision:osWebLabel_(text,['Transmisión','Transmision']),combustible:osWebLabel_(text,['Combustible','Motor']),carroceria:osWebLabel_(text,['Carrocería','Carroceria'])};
+const osWebNum_=v=>{const n=Number(String(v===null||v===undefined?'':v).replace(/[^\d]/g,''));return isFinite(n)&&n>0?n:'';};
+const osWebStr_=v=>v===null||v===undefined||String(v).indexOf('$undefined')===0?'':String(v).trim();
+// Un auto de la lista → ficha normalizada.
+function osWebCar_(a){
+ const slug=String(a.slug||'').toLowerCase(),m=/^(claxo|manual)-([a-z0-9]{6,40})$/.exec(slug);if(!m)return null;
+ const version=osWebStr_(a.version);let modelo=osWebStr_(a.modelo);
+ // En los autos que vienen de Claxo el modelo trae la versión pegada («Polo 1.0 TSI AT»): se separa.
+ if(version&&modelo.length>version.length&&modelo.slice(-version.length).toLowerCase()===version.toLowerCase())modelo=modelo.slice(0,-version.length).trim();
+ const fotos=(Array.isArray(a.fotos)?a.fotos:[]).map(f=>osWebStr_(f&&(f.g||f.t||f))).filter(u=>/^https:\/\//.test(u));
+ const crm=(/\/vehicles\/(\d+)\//.exec(fotos[0]||'')||[])[1]||'';
+ return {slug:slug,kind:m[1],key:m[2],url:OC_WEB_BASE+'/autos/'+slug,marca:osWebStr_(a.marca),modelo:modelo,version:version,anio:osWebNum_(a.anio),
+  kilometraje:osWebNum_(a.km),precio:osWebNum_(a.precio),color:osWebStr_(a.color),transmision:osWebStr_(a.transmision),combustible:osWebStr_(a.combustible),
+  carroceria:osWebStr_(a.tipo),patente:osWebStr_(a.patente||a.ppu).toUpperCase().replace(/[^A-Z0-9]/g,''),imagen:fotos[0]||'',fotos:fotos.length,crm:crm,
+  estado:a.vendido===true?'VENDIDO':'DISPONIBLE',titulo:[osWebStr_(a.marca),osWebStr_(a.modelo),osWebNum_(a.anio)].filter(Boolean).join(' ')};
 }
 const osWebNorm_=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
 // Ficha existente para un auto «manual-»: misma patente, o una sola coincidencia por marca + año + km (±3 % o 2.000 km).
@@ -83,8 +48,9 @@ function osWebMatch_(car,rows){
  const free=rows.filter(r=>!String(r.web_id||'').trim());
  if(car.patente){const byPlate=free.filter(r=>osWebNorm_(r.patente)===osWebNorm_(car.patente));if(byPlate.length===1)return byPlate[0];}
  if(!car.anio||!car.kilometraje||!car.marca)return null;
- const brand=osWebNorm_(car.marca).slice(0,5),tol=Math.max(2000,car.kilometraje*0.03);
- const c=free.filter(r=>Number(r.anio)===Number(car.anio)&&osWebNorm_(r.marca).slice(0,5)===brand&&Math.abs((Number(r.kilometraje)||0)-car.kilometraje)<=tol);
+ const first=x=>osWebNorm_(String(x||'').trim().split(/\s+/)[0]),b=first(car.marca),tol=Math.max(2000,car.kilometraje*0.03);
+ const same=x=>{const r=first(x);return r.length>=2&&b.length>=2&&(r===b||(Math.min(r.length,b.length)>=3&&(r.indexOf(b)===0||b.indexOf(r)===0)));};
+ const c=free.filter(r=>Number(r.anio)===Number(car.anio)&&same(r.marca)&&Math.abs((Number(r.kilometraje)||0)-car.kilometraje)<=tol);
  return c.length===1?c[0]:null;
 }
 
@@ -96,11 +62,9 @@ function revisarInventarioOficial(){const r=osOficial_({dryRun:true});console.lo
 function osOficial_(opt){
  opt=opt||{};
  const list=osWebFetch_(OC_WEB_BASE+'/stock');if(list.getResponseCode()!==200)throw Error('oportunicars.cl/stock respondió '+list.getResponseCode()+'; inventario conservado.');
- const slugs=osWebSlugs_(list.getContentText());if(!slugs.length||slugs.length>2000)throw Error('La página oficial no trajo autos; inventario conservado.');
- const resp=UrlFetchApp.fetchAll(slugs.map(s=>({url:OC_WEB_BASE+'/autos/'+s.slug,muteHttpExceptions:true,followRedirects:true,headers:{'User-Agent':'Mozilla/5.0 (OportunicarsAdmin)'}})));
- const cars=[],fallas=[];
- slugs.forEach((s,i)=>{const r=resp[i];if(r.getResponseCode()!==200){fallas.push(s.slug+' ('+r.getResponseCode()+')');return;}const c=osWebParse_(r.getContentText(),s.slug);c.kind=s.kind;c.key=s.key;cars.push(c);});
- if(!cars.length)throw Error('No se pudo leer ninguna ficha de la página oficial; inventario conservado.');
+ const raw=osWebAutos_(list.getContentText());if(!raw||!raw.length||raw.length>3000)throw Error('No se encontró la lista de autos en oportunicars.cl/stock; inventario conservado.');
+ const cars=raw.map(osWebCar_).filter(Boolean),fallas=raw.length-cars.length?[(raw.length-cars.length)+' sin código']:[];
+ if(!cars.length)throw Error('La página oficial no trajo autos válidos; inventario conservado.');
  if(!opt.dryRun)osWebEnsure_();
  const t=ocTable_('OC_MAESTROS_ID','VEHICULOS'),prod=t.rows.filter(ocProd_),now=new Date().toISOString(),plan=[],seenIds={};
  cars.forEach(c=>{
@@ -108,7 +72,7 @@ function osOficial_(opt){
   row=prod.find(r=>String(r.web_id||'')===c.slug);if(row)how='ya enlazado';
   if(!row&&c.kind==='claxo'){row=prod.find(r=>String(r.vehiculo_id)===c.key);if(row)how='mismo id de Claxo';}
   if(!row){row=osWebMatch_(c,prod);if(row)how=c.patente?'misma patente':'marca + año + km';}
-  plan.push({web:c.slug,titulo:c.titulo,precio:c.precio,km:c.kilometraje,ficha:row?String(row.vehiculo_id):'NUEVA',como:how||'nueva ficha'});
+  plan.push({web:c.slug,titulo:c.titulo,estado:c.estado,precio:c.precio,km:c.kilometraje,ficha:row?String(row.vehiculo_id):'NUEVA',como:how||'nueva ficha'});
   if(opt.dryRun)return;
   const base={web_id:c.slug,web_url:c.url,web_crm_id:c.crm,web_presente:'SI',web_estado:c.estado,web_actualizado_at:now,web_titulo:c.titulo,web_transmision:c.transmision,web_combustible:c.combustible,web_carroceria:c.carroceria,updated_at:now,updated_by:'SISTEMA_WEB'};
   if(c.precio)base.precio_publicado=c.precio;if(c.kilometraje)base.kilometraje=c.kilometraje;if(c.imagen)base.imagen_url=c.imagen;
@@ -129,12 +93,12 @@ function osOficial_(opt){
    ocPatchRow_(t,t.sheet.getLastRow()+1,fresh);fresh._row=t.sheet.getLastRow();prod.push(fresh);seenIds[id]=1;
   }
  });
- if(opt.dryRun)return {publicados:slugs.length,leidos:cars.length,fallas:fallas,plan:plan,ejemplo:cars[0]};
+ if(opt.dryRun)return {publicados:raw.length,leidos:cars.length,fallas:fallas,plan:plan,ejemplo:cars[0]};
  // Lo que estaba en la web y ya no aparece: no publicado (no se borra ni se marca vendido).
  let retirados=0;prod.filter(r=>String(r.web_presente)==='SI'&&!seenIds[String(r.vehiculo_id)]).forEach(r=>{ocPatchRow_(t,r._row,{web_presente:'NO',web_actualizado_at:now});retirados++;});
  const props=PropertiesService.getScriptProperties();
  if(!props.getProperty('OC_CLAXO_ULTIMA_REAL'))props.setProperty('OC_CLAXO_ULTIMA_REAL',props.getProperty('OC_CLAXO_LAST_SYNC')||'');
  props.setProperty('OC_WEB_LAST_SYNC',now);props.setProperty('OC_CLAXO_LAST_SYNC',now); // la web muestra esta fecha como «última sincronización»
- if(typeof osAudit_==='function')osAudit_({id:'SISTEMA_WEB'},'SYNC_WEB','VEHICULOS','oportunicars.cl',{publicados:slugs.length,leidos:cars.length,nuevos:plan.filter(p=>p.ficha==='NUEVA').length,retirados:retirados,fallas:fallas});
+ if(typeof osAudit_==='function')osAudit_({id:'SISTEMA_WEB'},'SYNC_WEB','VEHICULOS','oportunicars.cl',{publicados:raw.length,leidos:cars.length,nuevos:plan.filter(p=>p.ficha==='NUEVA').length,retirados:retirados,fallas:fallas});
  return {fuente:'oportunicars.cl',total:cars.length,added:plan.filter(p=>p.ficha==='NUEVA').length,updated:plan.filter(p=>p.ficha!=='NUEVA').length,retirados:retirados,fallas:fallas,at:now};
 }
