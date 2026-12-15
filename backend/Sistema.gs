@@ -124,7 +124,8 @@ function osClaxo_(){
  t.rows.filter(r=>ocProd_(r)&&!ids.has(r.vehiculo_id)).forEach(r=>ocPatchRow_(t,r._row,{claxo_presente:'NO',claxo_actualizado_at:now}));
  PropertiesService.getScriptProperties().setProperty('OC_CLAXO_LAST_SYNC',now);return {added,updated,total:rows.length,at:now};
 }
-function sincronizarStockClaxo(){const lock=LockService.getScriptLock();if(!lock.tryLock(15000))throw Error('Sincronización en curso.');try{return osClaxo_();}finally{lock.releaseLock();}}
+// Desde el 15-12-2026 el inventario sale de la página oficial (Oficial.gs); osClaxo_ queda solo como historia, no se llama.
+function sincronizarStockClaxo(){const lock=LockService.getScriptLock();if(!lock.tryLock(15000))throw Error('Sincronización en curso.');try{return typeof osOficial_==='function'?osOficial_():osClaxo_();}finally{lock.releaseLock();}}
 function activarSincronizacionClaxo(){const current=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='sincronizarStockClaxo');if(!current.length)ScriptApp.newTrigger('sincronizarStockClaxo').timeBased().everyHours(6).create();return {programada:true};}
 function osClassifyLinks_(p,c,r,vehicle,actor){
  const patch={actividad_id:'',proyeccion_id:'',prestamo_id:'',componente_prestamo:'',socio:'',aporte_id:''};

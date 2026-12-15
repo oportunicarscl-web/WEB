@@ -23,6 +23,8 @@ const button=(tab,text)=>'<button data-system-new="'+tab+'">'+text+'</button>';
 const edit=(tab,id)=>'<button data-system-edit="'+tab+'" data-record="'+esc(id)+'">Editar</button>';
 // Verde si es cero; el número en rojo si falta.
 const count=n=>n===0?'<b class="oc-ok">0 ✓</b>':'<b class="oc-bad">'+esc(n)+'</b>';
+// El auto estuvo publicado en la página oficial y ya no aparece (no significa vendido).
+const webOff=id=>{const v=(S().inventory||[]).find(x=>String(x.vehiculo_id)===String(id));return !!v&&String(v.web_presente)==='NO';};
 const chip=(text,tone)=>'<span class="oc-chip oc-chip-'+tone+'">'+esc(text)+'</span>';
 
 const carFin=id=>((S().report||{}).cars||[]).find(c=>String(c.id)===String(id))||null;
@@ -129,7 +131,7 @@ function capitalCard(r,cars,cash,stock){
  const pctCost=Math.round(Math.max(0,atCost)/cap.total*100),gapCost=Math.max(0,cap.total-atCost);
  return '<section class="oc-card os-capital"><div class="os-cap-head"><div><p class="oc-eyebrow">CAPITAL DE LOS SOCIOS</p><h2>Si hoy cerramos y vendemos todo, se recupera '+money(Math.max(0,atCost))+' de '+money(cap.total)+' ('+pctCost+' %)</h2>'+(gapCost?'<p class="oc-bad"><b>Faltan '+money(gapCost)+'</b> para devolver lo aportado.</p>':'<p class="oc-ok"><b>Alcanza para devolver todo lo aportado.</b></p>')+'</div></div>'+
   '<div class="os-cap-chart"><div class="os-cap-row"><span>Aportado por los socios<small>registrado en la caja</small></span><div class="os-cap-track"><i class="os-cap-in" style="width:'+line+'%"></i><em style="left:'+line+'%"></em></div><b>'+money(cap.total)+'</b></div>'+
-  row('Cerrando hoy · stock al costo',atCost,'caja + autos a lo que costaron')+row('Cerrando hoy · stock a precio publicado',atList,'caja + autos vendidos al precio de Claxo')+'</div>'+
+  row('Cerrando hoy · stock al costo',atCost,'caja + autos a lo que costaron')+row('Cerrando hoy · stock a precio publicado',atList,'caja + autos vendidos al precio publicado en oportunicars.cl')+'</div>'+
   '<p class="os-cap-legend"><span><i class="os-cap-in"></i>Aportado</span><span><i class="os-cap-ok"></i>Se recupera</span><span><i class="os-cap-gap"></i>No se recupera</span><span><i class="os-cap-extra"></i>Sobra</span></p>'+
   '<details><summary>Ver cómo se calcula</summary>'+table(['Concepto','Al costo','A precio publicado'],[['Caja y bancos',money(cash),money(cash)],['Stock propio ('+stockCars.length+' autos)',money(stock),money(listed)],['Por cobrar',money(r.receivable||0),money(r.receivable||0)],['Préstamos otorgados',money(r.loanAsset||0),money(r.loanAsset||0)],['Deudas',money(r.debt?-r.debt:0),money(r.debt?-r.debt:0)],['<b>Se recupera</b>','<b>'+money(atCost)+'</b>','<b>'+money(atList)+'</b>'],['<b>Aportado por los socios</b>','<b>'+money(cap.total)+'</b>','<b>'+money(cap.total)+'</b>']])+
   '<p><small>Aportes registrados en la caja: '+(Object.keys(cap.bySocio||{}).length?Object.entries(cap.bySocio).map(([k,v])=>esc(k)+' '+money(v)).join(' · '):'—')+'.</small></p></details></section>';
@@ -157,7 +159,7 @@ function carFilters(cars){
 }
 function opsTable(cars){
  const rows=cars.slice().sort((a,b)=>(b.income>0)-(a.income>0)||(b.purchase!==null)-(a.purchase!==null)||b.preparation-a.preparation).map(c=>{
-  const cons=c.modality==='CONSIGNADO',cells=[esc(car(c.id)),esc(title(c.status))+(!c.hasFicha?'<br>'+chip('Falta ficha','bad'):'')+(c.salePending?'<br>'+chip('Vendido por caja: cerrar ficha','warn'):'')+(c.unconfirmed?'<br><small>'+c.unconfirmed+' importe(s) por confirmar</small>':''),esc(c.days??'—'),(c.purchase===null?(c.sold?'<b class="oc-bad">Falta</b>':'—'):money(c.purchase))+(cons&&c.purchase!==null?'<br><small>pago al dueño</small>':''),(c.preparation||c.parking)?money(c.preparation+(c.parking||0))+(c.parking?'<br><small>incl. estac. '+money(c.parking)+'</small>':''):'—',c.income>0?money(c.income):'—','<b'+tone(c.result)+'>'+(c.result===null?'—':money(c.result))+'</b>',pct(c.margin),(c.salePending?'<button data-os-sell="'+esc(c.id)+'">Marcar vendido</button> ':'')+'<button data-system-edit="AUTOS_OPERACION" data-record="'+esc(c.id)+'">Ficha</button>'];
+  const cons=c.modality==='CONSIGNADO',cells=[esc(car(c.id)),esc(title(c.status))+(!c.hasFicha?'<br>'+chip('Falta ficha','bad'):'')+(c.salePending?'<br>'+chip('Vendido por caja: cerrar ficha','warn'):'')+(!c.sold&&webOff(c.id)?'<br>'+chip('Ya no aparece en oportunicars.cl','warn'):'')+(c.unconfirmed?'<br><small>'+c.unconfirmed+' importe(s) por confirmar</small>':''),esc(c.days??'—'),(c.purchase===null?(c.sold?'<b class="oc-bad">Falta</b>':'—'):money(c.purchase))+(cons&&c.purchase!==null?'<br><small>pago al dueño</small>':''),(c.preparation||c.parking)?money(c.preparation+(c.parking||0))+(c.parking?'<br><small>incl. estac. '+money(c.parking)+'</small>':''):'—',c.income>0?money(c.income):'—','<b'+tone(c.result)+'>'+(c.result===null?'—':money(c.result))+'</b>',pct(c.margin),(c.salePending?'<button data-os-sell="'+esc(c.id)+'">Marcar vendido</button> ':'')+'<button data-system-edit="AUTOS_OPERACION" data-record="'+esc(c.id)+'">Ficha</button>'];
   return '<tr data-group="'+carGroup(c)+'" data-text="'+esc(car(c.id).toLowerCase())+'"'+(carTab!=='todos'&&carGroup(c)!==carTab?' hidden':'')+'>'+cells.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
  }).join('');
  return '<div class="oc-table-scroll"><table id="os-cars"><thead><tr>'+['Auto','Estado','Días','Compra','Costos','Venta cobrada','Margen','%',''].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
@@ -168,7 +170,7 @@ function filterCars(){
  host.querySelectorAll('[data-car-tab]').forEach(b=>b.classList.toggle('active',b.dataset.carTab===carTab));
 }
 function operations(st,cars){
- return '<section class="oc-card"><h2>Autos y operación</h2><p>Registra el auto, completa su ficha y márcalo vendido. El margen sale de la caja asignada al auto: compra (o pago al dueño en consignados), arreglos y costos, y venta cobrada. Lavados, arreglos, fotos y otros costos se asignan al auto desde Caja y bancos: no hace falta crear una actividad.</p><div class="oc-system-actions">'+button('VEHICULOS','Registrar auto')+button('AUTOS_OPERACION','Completar ficha')+'<button id="os-sell">Vender auto</button>'+(options.canManage||options.canClaxo?'<button id="os-sync">Actualizar stock de Claxo</button>':'')+'</div><p>Última sincronización: '+esc(st.sync?new Date(st.sync).toLocaleString('es-CL',{timeZone:'America/Santiago'}):'Pendiente')+'</p>'+
+ return '<section class="oc-card"><h2>Autos y operación</h2><p>Registra el auto, completa su ficha y márcalo vendido. El margen sale de la caja asignada al auto: compra (o pago al dueño en consignados), arreglos y costos, y venta cobrada. Lavados, arreglos, fotos y otros costos se asignan al auto desde Caja y bancos: no hace falta crear una actividad.</p><div class="oc-system-actions">'+button('VEHICULOS','Registrar auto')+button('AUTOS_OPERACION','Completar ficha')+'<button id="os-sell">Vender auto</button>'+(options.canManage||options.canClaxo?'<button id="os-sync">Actualizar stock de oportunicars.cl</button>':'')+'</div><p>Última sincronización: '+esc(st.sync?new Date(st.sync).toLocaleString('es-CL',{timeZone:'America/Santiago'}):'Pendiente')+'</p>'+
  carFilters(cars)+opsTable(cars)+'</section>';
 }
 
@@ -293,7 +295,7 @@ function mount(h){
  host.querySelectorAll('[data-car-tab]').forEach(b=>b.onclick=()=>{carTab=b.dataset.carTab;filterCars();});const carSearch=host.querySelector('#os-car-search');if(carSearch)carSearch.oninput=filterCars;
  const sellButton=host.querySelector('#os-sell');if(sellButton)sellButton.onclick=()=>sell();host.querySelectorAll('[data-os-sell]').forEach(b=>b.onclick=()=>sell(b.dataset.osSell));
  const sync=host.querySelector('#os-sync');
- if(sync)sync.onclick=async()=>{if(busy)return;busy=true;sync.disabled=true;try{await options.store.syncClaxo();root.OCCaja?.updateSources(S());busy=false;flash('Inventario actualizado desde Claxo.');}catch(e){busy=false;flash(e.message);}};
+ if(sync)sync.onclick=async()=>{if(busy)return;busy=true;sync.disabled=true;try{await options.store.syncClaxo();root.OCCaja?.updateSources(S());busy=false;flash('Inventario actualizado desde oportunicars.cl.');}catch(e){busy=false;flash(e.message);}};
  if(view==='gestion'&&root.OCFinanzas){const st=S();root.OCFinanzas.mount(host,st.raw,st.report,today());}
 }
 root.OCSistema={setup,markup,mount};

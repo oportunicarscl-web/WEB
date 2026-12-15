@@ -20,7 +20,7 @@ function doPost(e) {
       if(p.action==='saveCompanyStart'){if(!current.manage||!osDate_(p.date))throw Error('Fecha o permiso inválido.');PropertiesService.getScriptProperties().setProperty('OC_FECHA_CREACION',p.date);return ocJson_({ok:true});}
       if(p.action==='saveBalance')return ocJson_({ok:true,data:osAccountSave_(p,current)});
       if(p.action==='import')return ocJson_({ok:true,data:osImport_(p,current)});
-      if(p.action==='syncClaxo'){if(!current.manage&&!(typeof ocIsJT_==='function'&&ocIsJT_(current)))throw Error('Acceso restringido.');return ocJson_({ok:true,data:osClaxo_()});}
+      if(p.action==='syncClaxo'){if(!current.manage&&!(typeof ocIsJT_==='function'&&ocIsJT_(current)))throw Error('Acceso restringido.');return ocJson_({ok:true,data:typeof osOficial_==='function'?osOficial_():osClaxo_()});}
       if(p.action==='classify')return ocJson_({ok:true,data:ocClassify_(p,current)});
       if(p.action==='concept')return ocJson_({ok:true,data:ocSaveConcept_(p,current)});
       throw Error('Acción desconocida.');

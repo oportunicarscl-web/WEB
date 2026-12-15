@@ -2,7 +2,7 @@
   'use strict';
   const areas = [
     {id:'finanzas',name:'Caja y bancos',hint:'Movimientos y clasificación',tables:['MOVIMIENTOS_BANCARIOS','CONCEPTOS_CAJA']},
-    {id:'operaciones',name:'Autos y operación',hint:'Registrar auto, completar ficha, vender y mantener el stock de Claxo',tables:['VEHICULOS','AUTOS_OPERACION','ACTIVIDADES_AUTOS']},
+    {id:'operaciones',name:'Autos y operación',hint:'Registrar auto, completar ficha, vender y mantener el stock publicado en oportunicars.cl',tables:['VEHICULOS','AUTOS_OPERACION','ACTIVIDADES_AUTOS']},
     {id:'historica',name:'Caja histórica',hint:'Antes del arranque de la caja cuadrada',tables:[]},
     {id:'gestion',name:'Finanzas y patrimonio',hint:'Rendimiento del capital, proyecciones y tamaño óptimo de flota',tables:['APORTES_CAPITAL_SOCIOS']},
     {id:'compromisos',name:'Compromisos no caja',hint:'Cobros, pagos y préstamos',tables:['PROYECCIONES','PRESTAMOS']},
@@ -34,7 +34,7 @@
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const label=v=>v.toLowerCase().replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
   let host,session=null,role=null,view='',table='',query='',preview=false,admin=false,jt=false;
-  // José Tomás (JT): además de su espacio operativo ve «Negocio» (resumen gerencial) y puede actualizar Claxo.
+  // José Tomás (JT): además de su espacio operativo ve «Negocio» (resumen gerencial) y puede actualizar el inventario de oportunicars.cl.
   const isJT=(name,email)=>/^(jt|jos[eé]\s*tom[aá]s)\b/i.test(String(name||'').trim())||/^(jt|jtomas|josetomas|jose\.tomas|jt\.)/i.test(String(email||''));
   function node(html) { const t=document.createElement('template');t.innerHTML=html;return t.content; }
   function close() {
