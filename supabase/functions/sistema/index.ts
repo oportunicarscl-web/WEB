@@ -1,0 +1,183 @@
+// Oportunicars — función «sistema» en Supabase.
+// Reemplaza la aplicación web de Apps Script: recibe las mismas acciones ({action, token, ...})
+// y corre el mismo backend sobre los datos guardados en Postgres (esquema app).
+import postgres from 'https://deno.land/x/postgresjs@v3.4.4/mod.js';
+import { crearBase, crearEntorno, cambios, aplicarABase, NecesitaFetch, codificar } from './runtime.js';
+import { crearBackend } from './backend.js';
+
+const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 4, idle_timeout: 20, connect_timeout: 10 });
+const ORIGENES = ['https://admin.oportunicars.cl', 'http://localhost:8000', 'http://127.0.0.1:8000'];
+const LECTURAS = new Set(['bootstrap', 'system', 'load', 'inventory', 'schema', 'liqLoad', 'mailLoad', 'socios', 'quickData', 'settings']);
+const CANDADO = 4242;
+const MAX_REPETICIONES = 120;
+
+type Estado = { base: any; revs: Map<string, number> };
+let CACHE: Estado | null = null;
+
+function cors(origen: string | null) {
+  const o = origen && ORIGENES.includes(origen) ? origen : ORIGENES[0];
+  return { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, x-oc-cron, x-oc-respaldo', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
+}
+
+// Carga el estado; en caliente solo relee las hojas cuya revisión cambió.
+async function cargar(db: any): Promise<Estado> {
+  const hojas = await db`select libro_id, nombre, posicion, max_filas, max_cols, oculta, congeladas, rev from app.hojas`;
+  const revs = new Map<string, number>(hojas.map((h: any) => [h.libro_id + '\u0000' + h.nombre, Number(h.rev)]));
+  const libros = await db`select id, nombre from app.libros`;
+  if (!CACHE || CACHE.revs.size !== revs.size || [...revs.keys()].some(k => !CACHE!.revs.has(k))) {
+    const filas = await db`select libro_id, hoja, fila, valores from app.filas`;
+    CACHE = { base: crearBase(filas, hojas, libros), revs };
+    return CACHE;
+  }
+  const cambiadas = hojas.filter((h: any) => CACHE!.revs.get(h.libro_id + '\u0000' + h.nombre) !== Number(h.rev));
+  for (const h of cambiadas) {
+    const filas = await db`select libro_id, hoja, fila, valores from app.filas where libro_id = ${h.libro_id} and hoja = ${h.nombre}`;
+    const nueva = crearBase(filas, [h], libros).libros.get(h.libro_id).hojas.get(h.nombre);
+    CACHE.base.libros.get(h.libro_id).hojas.set(h.nombre, nueva);
+  }
+  CACHE.revs = revs;
+  return CACHE;
+}
+async function propiedades(db: any) {
+  const p = await db`select clave, valor from app.propiedades`;
+  return new Map<string, string>(p.map((r: any) => [r.clave, r.valor]));
+}
+
+async function traer(pedidos: any[], respuestas: Map<string, any>) {
+  await Promise.all(pedidos.map(async (q: any) => {
+    if (respuestas.has(q.llave)) return;
+    try {
+      const r = await fetch(q.url, { method: q.method, headers: q.headers, body: q.method === 'GET' || q.method === 'HEAD' ? undefined : q.body, redirect: q.follow ? 'follow' : 'manual', signal: AbortSignal.timeout(60000) });
+      const headers: Record<string, string> = {}; r.headers.forEach((v, k) => (headers[k] = v));
+      respuestas.set(q.llave, { status: r.status, text: await r.text(), headers });
+    } catch (e) { respuestas.set(q.llave, { error: 'No se pudo conectar: ' + String((e as Error).message || e).slice(0, 200) }); }
+  }));
+}
+
+// Corre fn(backend) repitiendo mientras falten respuestas externas.
+async function ejecutar(estado: Estado, props: Map<string, string>, fn: (b: any) => any, respuestas: Map<string, any>, uuids: string[]) {
+  const ahora = Date.now();
+  for (let i = 0; i < MAX_REPETICIONES; i++) {
+    const { G, capa } = crearEntorno({ base: estado.base, propiedades: props, respuestas, uuids, ahora, url: Deno.env.get('SUPABASE_URL') + '/functions/v1/sistema' });
+    try {
+      const resultado = fn(crearBackend(G));
+      // El backend atrapa errores con try/catch: si faltó alguna respuesta externa, se trae y se repite.
+      if (capa.faltan.length) { await traer(capa.faltan, respuestas); continue; }
+      return { resultado, capa };
+    } catch (e) {
+      if (e instanceof NecesitaFetch || capa.faltan.length) { await traer(capa.faltan.length ? capa.faltan : (e as any).pedidos, respuestas); continue; }
+      throw e;
+    }
+  }
+  throw new Error('La operación necesitó demasiadas consultas externas.');
+}
+
+async function guardar(tx: any, capa: any) {
+  const c = cambios(capa);
+  for (const h of c.hojas) {
+    if (h.borrada) { await tx`delete from app.filas where libro_id = ${h.libro_id} and hoja = ${h.antes || h.nombre}`; await tx`delete from app.hojas where libro_id = ${h.libro_id} and nombre = ${h.antes || h.nombre}`; continue; }
+    if (h.antes) { await tx`update app.hojas set nombre = ${h.nombre} where libro_id = ${h.libro_id} and nombre = ${h.antes}`; await tx`update app.filas set hoja = ${h.nombre} where libro_id = ${h.libro_id} and hoja = ${h.antes}`; }
+    const m = h.meta;
+    await tx`insert into app.hojas (libro_id, nombre, posicion, max_filas, max_cols, oculta, congeladas, rev)
+             values (${h.libro_id}, ${h.nombre}, ${m.posicion}, ${m.max_filas}, ${m.max_cols}, ${m.oculta}, ${m.congeladas}, 1)
+             on conflict (libro_id, nombre) do update set posicion = excluded.posicion, max_filas = excluded.max_filas, max_cols = excluded.max_cols,
+               oculta = excluded.oculta, congeladas = excluded.congeladas, rev = app.hojas.rev + 1, modificada_en = now()`;
+    const borrar = h.filas.filter((f: any) => f.valores === null).map((f: any) => f.fila);
+    const poner = h.filas.filter((f: any) => f.valores !== null);
+    if (borrar.length) await tx`delete from app.filas where libro_id = ${h.libro_id} and hoja = ${h.nombre} and fila = any(${borrar})`;
+    for (let i = 0; i < poner.length; i += 500) {
+      const lote = poner.slice(i, i + 500).map((f: any) => ({ libro_id: h.libro_id, hoja: h.nombre, fila: f.fila, valores: JSON.stringify(f.valores) }));
+      await tx`insert into app.filas (libro_id, hoja, fila, valores)
+               select libro_id, hoja, fila, valores::jsonb from json_to_recordset(${JSON.stringify(lote)}::json) as x(libro_id text, hoja text, fila int, valores text)
+               on conflict (libro_id, hoja, fila) do update set valores = excluded.valores`;
+    }
+  }
+  for (const p of c.props) await tx`insert into app.propiedades (clave, valor) values (${p.clave}, ${p.valor}) on conflict (clave) do update set valor = excluded.valor, modificada_en = now()`;
+  if (c.borrar.length) await tx`delete from app.propiedades where clave = any(${c.borrar})`;
+  for (const m of c.correos) await tx`insert into app.correos_salida (mensaje) values (${JSON.stringify(m)}::jsonb)`;
+  return c;
+}
+const hayCambios = (capa: any) => { const c = cambios(capa); return c.hojas.length || c.props.length || c.borrar.length || c.correos.length; };
+
+// Lecturas sin candado; si dejaron cambios (p. ej. registro de sesión) o es escritura, se repite dentro del candado.
+async function correr(fn: (b: any) => any, lectura: boolean) {
+  const respuestas = new Map<string, any>(), uuids: string[] = [];
+  if (lectura) {
+    const estado = await cargar(sql), props = await propiedades(sql);
+    const r = await ejecutar(estado, props, fn, respuestas, uuids);
+    if (!hayCambios(r.capa)) return r.resultado;
+  }
+  try {
+    return await escribir(fn, respuestas, uuids);
+  } catch (e) { CACHE = null; throw e; }
+}
+async function escribir(fn: (b: any) => any, respuestas: Map<string, any>, uuids: string[]) {
+  return await sql.begin(async (tx: any) => {
+    await tx`select pg_advisory_xact_lock(${CANDADO})`;
+    const estado = await cargar(tx), props = await propiedades(tx);
+    const r = await ejecutar(estado, props, fn, respuestas, uuids);
+    await guardar(tx, r.capa);
+    // Las revisiones nuevas se leen en la próxima carga; la base en memoria se actualiza ahora.
+    aplicarABase(estado.base, r.capa);
+    const hojas = await tx`select libro_id, nombre, rev from app.hojas`;
+    estado.revs = new Map(hojas.map((h: any) => [h.libro_id + '\u0000' + h.nombre, Number(h.rev)]));
+    return r.resultado;
+  });
+}
+
+async function bitacora(accion: string, ms: number, ok: boolean, error: string | null) {
+  try { await sql`insert into app.bitacora (accion, ms, ok, error) values (${accion}, ${ms}, ${ok}, ${error})`; } catch (_) { /* sin bloqueo */ }
+}
+async function secreto(nombre: string) {
+  const r = await sql`select valor from app.config where clave = ${nombre}`;
+  return r.length ? r[0].valor : null;
+}
+
+Deno.serve(async (req) => {
+  const origen = req.headers.get('origin'), h = cors(origen), t0 = Date.now();
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: h });
+  const url = new URL(req.url);
+  try {
+    // Tareas programadas (pg_cron) y respaldo a Google: con secreto guardado en app.config.
+    const cron = req.headers.get('x-oc-cron'), resp = req.headers.get('x-oc-respaldo');
+    if (cron) {
+      if (cron !== (await secreto('cron'))) return new Response('no autorizado', { status: 401 });
+      const { funcion } = await req.json();
+      if (!/^[A-Za-z_]\w*$/.test(funcion)) throw new Error('Función inválida.');
+      const r = await correr(b => { const f = b.funciones[funcion]; if (!f) throw new Error('No existe ' + funcion); return f(); }, false);
+      await bitacora('cron:' + funcion, Date.now() - t0, true, null);
+      return Response.json({ ok: true, data: r ?? null });
+    }
+    if (resp) {
+      if (resp !== (await secreto('respaldo'))) return new Response('no autorizado', { status: 401 });
+      const estado = await cargar(sql), libros: any[] = [];
+      for (const l of estado.base.libros.values()) {
+        const hojas: any[] = [];
+        for (const hj of l.hojas.values()) {
+          const filas: any[] = []; for (const [n, vals] of hj.filas) filas.push([n, vals.map(codificar)]);
+          hojas.push({ nombre: hj.nombre, posicion: hj.posicion, filas });
+        }
+        libros.push({ id: l.id, nombre: l.nombre, hojas });
+      }
+      return Response.json({ ok: true, generado: new Date().toISOString(), libros, propiedades: Object.fromEntries(await propiedades(sql)) });
+    }
+    if (req.method === 'GET') {
+      const parametros = Object.fromEntries(url.searchParams);
+      const r = await correr(b => b.doGet({ parameter: parametros, parameters: Object.fromEntries(Object.entries(parametros).map(([k, v]) => [k, [v]])) }), false);
+      const html = r && r.tipo === 'html';
+      return new Response(r ? r.contenido : '', { headers: { ...h, 'Content-Type': html ? 'text/html; charset=utf-8' : 'application/json' } });
+    }
+    const texto = await req.text();
+    let accion = '';
+    try { accion = String(JSON.parse(texto).action || ''); } catch (_) { /* doPost responde el error */ }
+    const r = await correr(b => b.doPost({ postData: { contents: texto, type: 'text/plain', length: texto.length }, parameter: {}, contentLength: texto.length }), LECTURAS.has(accion));
+    const cuerpo = r ? r.contenido : JSON.stringify({ ok: false, error: 'Sin respuesta.' });
+    let ok = true, error = null; if (cuerpo.length < 2000) { try { const j = JSON.parse(cuerpo); ok = !!j.ok; error = j.error || null; } catch (_) { /* */ } }
+    await bitacora(accion, Date.now() - t0, ok, error);
+    return new Response(cuerpo, { headers: { ...h, 'Content-Type': 'application/json' } });
+  } catch (e) {
+    const msg = String((e as Error).message || e);
+    await bitacora('error', Date.now() - t0, false, msg.slice(0, 500));
+    return new Response(JSON.stringify({ ok: false, error: 'Error del servidor: ' + msg.slice(0, 300) }), { status: 200, headers: { ...h, 'Content-Type': 'application/json' } });
+  }
+});
