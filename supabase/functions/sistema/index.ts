@@ -88,13 +88,13 @@ async function guardar(tx: any, capa: any) {
     for (let i = 0; i < poner.length; i += 500) {
       const lote = poner.slice(i, i + 500).map((f: any) => ({ libro_id: h.libro_id, hoja: h.nombre, fila: f.fila, valores: JSON.stringify(f.valores) }));
       await tx`insert into app.filas (libro_id, hoja, fila, valores)
-               select libro_id, hoja, fila, valores::jsonb from json_to_recordset(${JSON.stringify(lote)}::json) as x(libro_id text, hoja text, fila int, valores text)
+               select libro_id, hoja, fila, valores::jsonb from json_to_recordset(${tx.json(lote)}) as x(libro_id text, hoja text, fila int, valores text)
                on conflict (libro_id, hoja, fila) do update set valores = excluded.valores`;
     }
   }
   for (const p of c.props) await tx`insert into app.propiedades (clave, valor) values (${p.clave}, ${p.valor}) on conflict (clave) do update set valor = excluded.valor, modificada_en = now()`;
   if (c.borrar.length) await tx`delete from app.propiedades where clave = any(${c.borrar})`;
-  for (const m of c.correos) await tx`insert into app.correos_salida (mensaje) values (${JSON.stringify(m)}::jsonb)`;
+  for (const m of c.correos) await tx`insert into app.correos_salida (mensaje) values (${tx.json(m)})`;
   return c;
 }
 const hayCambios = (capa: any) => { const c = cambios(capa); return c.hojas.length || c.props.length || c.borrar.length || c.correos.length; };
