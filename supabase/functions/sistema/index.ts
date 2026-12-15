@@ -88,7 +88,7 @@ async function guardar(tx: any, capa: any) {
     for (let i = 0; i < poner.length; i += 500) {
       const lote = poner.slice(i, i + 500).map((f: any) => ({ libro_id: h.libro_id, hoja: h.nombre, fila: f.fila, valores: JSON.stringify(f.valores) }));
       await tx`insert into app.filas (libro_id, hoja, fila, valores)
-               select libro_id, hoja, fila, valores::jsonb from json_to_recordset(${tx.json(lote)}) as x(libro_id text, hoja text, fila int, valores text)
+               select libro_id, hoja, fila, valores::jsonb from jsonb_to_recordset(${tx.json(lote)}) as x(libro_id text, hoja text, fila int, valores text)
                on conflict (libro_id, hoja, fila) do update set valores = excluded.valores`;
     }
   }
