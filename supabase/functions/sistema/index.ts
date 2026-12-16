@@ -20,7 +20,7 @@ let CACHE: Estado | null = null;
 
 function cors(origen: string | null) {
   const o = origen && ORIGENES.includes(origen) ? origen : ORIGENES[0];
-  return { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, x-oc-cron, x-oc-respaldo', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
+  return { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, x-oc-cron, x-oc-respaldo, x-oc-robot', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
 }
 
 // Carga el estado. Las hojas se leen a pedido (solo las que usa cada acción) y quedan en memoria;
@@ -193,6 +193,20 @@ Deno.serve(async (req) => {
       const r = await correr(b => { const f = b.funciones[funcion]; if (!f) throw new Error('No existe ' + funcion); return f(); }, false, 'cron:' + funcion);
       await bitacora('cron:' + funcion, Date.now() - t0, true, null);
       return Response.json({ ok: true, data: r ?? null });
+    }
+    // Robot de cartolas (AVIA Bank Sync en el servidor): solo importa cartolas en cuentas bancarias,
+    // con las mismas validaciones y huellas que pegar la cartola a mano (lo ya importado se omite).
+    const robot = req.headers.get('x-oc-robot');
+    if (robot) {
+      const clave = await secreto('robot');
+      if (!clave || robot !== clave) return new Response('no autorizado', { status: 401 });
+      const p = await req.json();
+      if (p.op !== 'cartola') throw new Error('Operación inválida.');
+      const pedido = { accountId: String(p.accountId || ''), requestId: String(p.requestId || ''), format: String(p.format || ''), opening: p.opening, offset: Number(p.offset || 0), rows: p.rows };
+      const actor = { id: 'ROBOT-CARTOLAS', name: 'Alex', email: 'robot@oportunicars.cl', manage: true, roles: ['ROBOT'] };
+      const r = await correr(b => b.funciones.ocCartolaImport_(pedido, actor), false, 'robot:cartola');
+      await bitacora('robot:cartola', Date.now() - t0, true, null);
+      return Response.json({ ok: true, data: { batch: r.batch, nuevos: (r.saved || []).length, repetidos: r.skipped || 0 } });
     }
     if (resp) {
       if (resp !== (await secreto('respaldo'))) return new Response('no autorizado', { status: 401 });
