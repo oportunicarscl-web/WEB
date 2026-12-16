@@ -1,0 +1,29 @@
+# Robot BICE → Oportunicars (en PROD01).
+#   docker compose up -d --build                         # servicio: 09:20 y 18:20 (Santiago)
+#   docker compose run --rm robot-bice --ahora --prueba  # lee y compara, sin enviar
+#   docker compose run --rm robot-bice --ahora           # una pasada completa ahora
+services:
+  robot-bice:
+    build: .
+    image: oportunicars/robot-bice:1
+    container_name: robot-bice
+    restart: unless-stopped
+    environment:
+      BICE_RUT_FILE: /run/secrets/bice_rut
+      BICE_CLAVE_FILE: /run/secrets/bice_clave
+      OC_ROBOT_SECRET_FILE: /run/secrets/oc_robot
+      BICE_CUENTA: ${BICE_CUENTA:-24-00518-6}
+      OC_CUENTA_ID: ${OC_CUENTA_ID:-CTA-BANCO-CHILE}
+      ROBOT_HORAS: ${ROBOT_HORAS:-09:20,18:20}
+      ROBOT_AVISOS_URL: ${ROBOT_AVISOS_URL:-}
+    secrets: [bice_rut, bice_clave, oc_robot]
+    volumes:
+      - ./datos:/datos
+    shm_size: 512m
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
+secrets:
+  bice_rut: {file: ./secretos/bice_rut}
+  bice_clave: {file: ./secretos/bice_clave}
+  oc_robot: {file: ./secretos/oc_robot}
