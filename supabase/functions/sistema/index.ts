@@ -14,7 +14,7 @@ const MAX_REPETICIONES = 120;
 type Estado = { base: any; revs: Map<string, number> };
 // Hojas que usó cada acción la última vez: se cargan juntas antes de correrla (menos repeticiones).
 const APRENDIDO = new Map<string, string[]>();
-const MEDIDA = { cpu: 0, vueltas: 0 };
+const MEDIDA = { cpu: 0, vueltas: 0, deco: 0, json: 0 };
 let guardarAprendido = false;
 let CACHE: Estado | null = null;
 
@@ -52,8 +52,10 @@ async function cargarHojas(db: any, estado: Estado, claves: string[]) {
   const pares = claves.map(k => k.split('\u0000'));
   const filas = await db`select f.libro_id, f.hoja, f.fila, f.valores from app.filas f
     join jsonb_to_recordset(${db.json(pares.map(([l, h]) => ({ l, h })))}) as x(l text, h text) on f.libro_id = x.l and f.hoja = x.h`;
+  const t0 = performance.now();
   for (const [l, h] of pares) { const hoja = estado.base.libros.get(l)?.hojas.get(h); if (hoja && !hoja.filas) hoja.filas = new Map(); }
   ponerFilas(estado.base.libros, filas);
+  MEDIDA.deco += performance.now() - t0;
 }
 async function propiedades(db: any) {
   const p = await db`select clave, valor from app.propiedades`;
@@ -166,7 +168,9 @@ async function precargarSesion(texto: string, respuestas: Map<string, any>) {
 }
 
 async function bitacora(accion: string, ms: number, ok: boolean, error: string | null) {
-  const cpu = Math.round(MEDIDA.cpu), vueltas = MEDIDA.vueltas; MEDIDA.cpu = 0; MEDIDA.vueltas = 0;
+  // en filas correctas, «error» guarda el detalle de tiempos (deco/json)
+  const cpu = Math.round(MEDIDA.cpu), vueltas = MEDIDA.vueltas, det = 'deco ' + Math.round(MEDIDA.deco) + ' json ' + Math.round(MEDIDA.json); MEDIDA.cpu = 0; MEDIDA.vueltas = 0; MEDIDA.deco = 0; MEDIDA.json = 0;
+  if (ok) error = det;
   if (guardarAprendido) { guardarAprendido = false; try { await sql`insert into app.config (clave, valor) values ('aprendido', ${JSON.stringify(Object.fromEntries(APRENDIDO))}) on conflict (clave) do update set valor = excluded.valor`; } catch (_) { /* */ } }
   try { await sql`insert into app.bitacora (accion, ms, ok, error, cpu_ms, vueltas) values (${accion}, ${ms}, ${ok}, ${error}, ${cpu}, ${vueltas})`; } catch (_) { /* sin bloqueo */ }
 }
