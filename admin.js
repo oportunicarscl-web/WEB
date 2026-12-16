@@ -141,7 +141,7 @@ async function saveMp(el){
 }
 function cartView(){
  const r=s.cart,acc=accounts().find(a=>a.id===s.account),okRows=r.rows.filter(x=>!x.error),fresh=okRows.filter(x=>x.state!=='dup'),dups=okRows.length-fresh.length,maybe=fresh.filter(x=>x.state==='maybe').length;
- const src={cartola:'del encabezado pegado',anterior:'de la cartola anterior',manual:'ingresado por ti'}[r.openingSource]||'';
+ const src={cartola:'del encabezado pegado',anterior:'de la cartola anterior',manual:'ingresado por ti',linea:'antes de la línea más antigua pegada'}[r.openingSource]||'';
  const chip=x=>x.error==='Falta el saldo inicial'?'<span class="oc-chip oc-chip-warn">¿Cargo o abono?</span>':x.error?`<span class="oc-chip oc-chip-bad">${esc(x.error)}</span>`:x.state==='dup'?'<span class="oc-chip">Ya importada</span>':x.state==='maybe'?`<span class="oc-chip oc-chip-warn" title="${esc(fmtDate(x.match.date)+' · '+x.match.description)}">¿Ya ingresada a mano?</span>`:'<span class="oc-chip oc-chip-ok">Nueva</span>';
  const amt=(x,d)=>x.direction===d?money(x.amount):x.direction?'':'<small>?</small>';
  const blocked=!isBankAccount(acc);
@@ -150,6 +150,7 @@ function cartView(){
  return `<div class="oc-caja-form">${accountSelect()}</div>
  <p><b>Formato: ${esc(r.format.name)}</b> · ${r.rows.length} movimientos${r.ignored?` · ${r.ignored} trozos de encabezado o pie ignorados`:''}</p>
  ${r.opening!==null?`<p>Saldo inicial ${money(r.opening)} <small>(${esc(src)})</small> → saldo final ${money(r.final)} · <span class="oc-in">Abonos +${money(r.totals.in)}</span> · <span class="oc-out">Cargos −${money(r.totals.out)}</span> · ${r.bad?`<span class="oc-chip oc-chip-bad">${r.bad} con descuadre</span>`:'<span class="oc-chip oc-chip-ok">✓ Cuadra con el saldo de la cartola</span>'}</p>`:''}
+ ${r.warning?`<p><span class="oc-chip oc-chip-warn">Ojo</span> ${esc(r.warning)}</p>`:''}
  ${r.gap?`<p><span class="oc-chip oc-chip-warn">Ojo</span> La cartola anterior importada terminó el ${esc(fmtDate(r.gap.date))} con ${money(r.gap.balance)} y esta parte con ${money(r.opening)}: puede faltar una cartola entre medio.</p>`:''}
  <div id="ad-cart-bar" class="oc-card" style="border:2px solid ${ready?'#5f9c74':'#d9a441'};padding:14px;margin:10px 0">
   ${r.needsOpening&&f?`<p><b>Falta un dato:</b> pegaste solo los movimientos, sin el «Saldo inicial» de la cartola. ¿La primera línea fue cargo o abono? <small>(Lo más seguro es pegar la cartola completa, con encabezado, para que el saldo inicial salga solo.)</small><br><small>${esc(fmtDate(f.date))} · ${esc(f.description)} · ${money(f.amount)} · saldo ${money(f.balance)}</small></p>

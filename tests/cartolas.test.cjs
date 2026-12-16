@@ -83,3 +83,29 @@ test('Backend MP Actividad: valida y cruza igual que la web',()=>{
  assert.equal(hit.filter(Boolean).length,1);
  assert.throws(()=>b.ocMpActivityValidate_({rows:[{date:'2026-12-01',direction:'ENTRADA',amount:1,description:'x'}]},'2026-11-03'));
 });
+
+// ---- Banco BICE · cartola provisoria (copia real, página 1 de varias) ----
+{
+ const BICE=require('fs').readFileSync(require('path').join(__dirname,'fixtures/bice-pagina1.txt'),'utf8');
+ test('BICE: detecta el formato y lee los 10 movimientos en orden cronológico',()=>{
+  const r=C.parse(BICE);
+  assert.equal(r.format.id,'bice');assert.equal(r.rows.length,10);assert.equal(r.bad,0);assert.ok(r.ok);
+  assert.equal(r.rows[0].date,'2026-12-15');assert.equal(r.rows[0].direction,'SALIDA');assert.equal(r.rows[0].amount,17814426);assert.equal(r.rows[0].doc,'265374259');
+  assert.equal(r.rows[9].balance,6938086);assert.equal(r.final,6938086);
+  assert.equal(r.opening,3175551);assert.equal(r.openingSource,'linea');
+  assert.equal(r.totals.in,28276961);assert.equal(r.totals.out,24514426);
+  assert.ok(/faltan páginas/.test(r.warning));
+  assert.equal(r.header.to,'2026-12-16');assert.equal(r.header.periodOpening,10000000);
+ });
+ test('BICE: la cuenta sugerida es la que se llama BICE',()=>{
+  const r=C.parse(BICE),acc=[{id:'CTA-BANCO-CHILE',name:'BICE'},{id:'CTA-SECURITY-PERSONAL',name:'SCOTIABANK PERSONAL'}];
+  assert.equal(C.accountFor(r.format,acc).id,'CTA-BANCO-CHILE');
+ });
+ test('BICE: sin aviso cuando la cartola está completa',()=>{
+  const una=BICE.replace(/16 dic 2026\t[\s\S]*?(?=15 dic 2026)/,'').replace('CLP 10.000.000','CLP 3.175.551');
+  const r=C.parse(una);assert.equal(r.rows.length,1);assert.equal(r.opening,3175551);assert.equal(r.warning,'');
+ });
+ test('BICE: no confunde una cartola Scotiabank ni Mercado Pago',()=>{
+  assert.notEqual(C.detect('01/12/2026 TRANSFERENCIA 000123456 50.000 1.050.000').id,'bice');
+ });
+}

@@ -2,7 +2,7 @@
 'use strict';
 // Cartolas bancarias pegadas como texto. Cada banco tiene su propio formato; se detecta solo por el contenido.
 // La dirección (cargo/abono) sale de la cadena de saldos: saldo − saldo anterior = ±monto. Si no cuadra, la línea no se guarda.
-// Para agregar un banco nuevo (p. ej. Banco Chile) basta sumar un formato a FORMATS con detect() y parseLine().
+// Para agregar un banco nuevo basta sumar un formato a FORMATS con detect() y read() (ver Scotiabank y BICE).
 
 const pad=n=>String(n).padStart(2,'0');
 function isoDate(d,m,y){
@@ -118,7 +118,35 @@ function matchExisting(rows,existing){
  rows.forEach(r=>{r.state=r.skip?'skip':r.match?'dup':'new';r.dirFix=!!(r.match&&r.match.direction!==r.direction);});
  return rows;
 }
-const FORMATS=[scotiabank,mercadopago];
+// ---- Banco BICE · «Cartola provisoria» (seleccionar la tabla y copiar) ----
+// Por movimiento:  dd mmm aaaa ⇥ ⏎ Cargos|Abonos ⏎ N° operación ⏎ Descripción ⏎ CLP monto ⏎ CLP saldo
+// La lista viene de lo más nuevo a lo más antiguo y en páginas de 10: se invierte para encadenar saldos.
+// El tipo (Cargos/Abonos) da la dirección. El saldo de partida sale de la línea más antigua pegada;
+// si no coincide con el «Saldo inicial» del encabezado es porque faltan páginas anteriores.
+const MES_CORTO={ene:1,feb:2,mar:3,abr:4,may:5,jun:6,jul:7,ago:8,sep:9,set:9,oct:10,nov:11,dic:12};
+const BICE_MOV=/(\d{1,2}) (ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[a-z]* (\d{4}) (Cargos|Abonos) (\d{4,14}) (.+?) CLP ?(-?[\d.]+) CLP ?(-?[\d.]+)(?= |$)/gi;
+const bice={
+ id:'bice',name:'Banco BICE',account:/bice/i,
+ detect(text){return /\bCLP\b/.test(text)&&/\b(Cargos|Abonos)\b/.test(text)?this.read(text).rows.length:0;},
+ read(text){
+  const flat=String(text||'').replace(/\s+/g,' '),rows=[];let m,ignored=0;BICE_MOV.lastIndex=0;
+  while((m=BICE_MOV.exec(flat))){
+   const date=isoDate(m[1],MES_CORTO[m[2].toLowerCase()],m[3]),amount=clp(m[7]),balance=clp(m[8]);
+   if(!date||!amount||balance===null){ignored++;continue;}
+   rows.push({date,description:m[6].trim(),doc:m[5],amount:Math.abs(amount),balance,direction:/^abono/i.test(m[4])?'ENTRADA':'SALIDA'});
+  }
+  return {rows:rows.reverse(),ignored};
+ },
+ header(text){
+  const flat=String(text||'').replace(/\s+/g,' '),g=re=>{const m=flat.match(re);return m?m[1]:'';};
+  const periodo=clp(g(/Saldo inicial CLP ?(-?[\d.]+)/i)),rows=this.read(text).rows,f=rows[0];
+  const opening=f?f.balance+(f.direction==='ENTRADA'?-f.amount:f.amount):periodo;
+  const hm=flat.match(/Hasta el (\d{1,2}) ([a-z]+) (\d{4})/i),to=hm&&MESES[hm[2].toLowerCase()]?isoDate(hm[1],MESES[hm[2].toLowerCase()],hm[3]):'';
+  const warning=f&&periodo!==null&&opening!==periodo?'El saldo antes de la primera línea pegada ('+opening.toLocaleString('es-CL')+') no es el saldo inicial de la cartola ('+periodo.toLocaleString('es-CL')+'): faltan páginas anteriores. Pega todas las páginas (Anterior / Siguiente) o sube «Filas por página».':'';
+  return {opening,openingSource:f?'linea':'cartola',periodOpening:periodo,from:f?f.date:'',to,warning};
+ }
+};
+const FORMATS=[scotiabank,mercadopago,bice];
 
 
 function detect(text){
@@ -141,7 +169,7 @@ function parse(text,opts={}){
  const rows=read.rows.map((r,i)=>({line:i+1,...r}));
  // Saldo de partida: el que escribió el usuario, el del encabezado pegado o uno ya guardado que encaje con la primera línea.
  let opening=Number.isFinite(opts.opening)?opts.opening:null,openingSource=opening!==null?'manual':'';
- if(opening===null&&Number.isFinite(header.opening)){opening=header.opening;openingSource='cartola';}
+ if(opening===null&&Number.isFinite(header.opening)){opening=header.opening;openingSource=header.openingSource||'cartola';}
  if(opening===null&&rows.length&&opts.known&&opts.known.length){
   const f=rows[0],cands=f.direction?[f.balance+(f.direction==='ENTRADA'?-f.amount:f.amount)]:[f.balance-f.amount,f.balance+f.amount];
   const hit=[...new Set(cands.filter(c=>opts.known.includes(c)))];if(hit.length===1){opening=hit[0];openingSource='anterior';}
@@ -157,7 +185,7 @@ function parse(text,opts={}){
  });
  const bad=rows.filter(r=>r.error).length,needsOpening=opening===null&&rows.length>0;
  return {format:{id:format.id,name:format.name},header,rows,ignored,opening,openingSource,final:rows.length?rows[rows.length-1].balance:opening,totals:{in:inn,out},bad,needsOpening,
-  ok:rows.length>0&&!bad,error:!rows.length?'No encontré movimientos en el texto pegado.':''};
+  ok:rows.length>0&&!bad,error:!rows.length?'No encontré movimientos en el texto pegado.':'',warning:header.warning||''};
 }
 // Huella única del movimiento en su cuenta. El saldo distingue dos cargos iguales el mismo día.
 function fingerprint(accountId,r){return ['CARTOLA',accountId,r.date,r.direction,r.amount,r.balance,r.doc||''].join('|');}
