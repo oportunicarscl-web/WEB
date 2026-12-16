@@ -150,6 +150,16 @@ Deno.serve(async (req) => {
     }
     if (resp) {
       if (resp !== (await secreto('respaldo'))) return new Response('no autorizado', { status: 401 });
+      const pedido = await req.json().catch(() => ({}));
+      // Correos en cola: los envía Apps Script con MailApp (cuenta de Google de Oportunicars).
+      if (pedido.op === 'correos') {
+        const pendientes = await sql`select id, mensaje from app.correos_salida where enviado_en is null and creado_en > now() - interval '3 days' order by id limit 50`;
+        return Response.json({ ok: true, correos: pendientes });
+      }
+      if (pedido.op === 'correosEnviados') {
+        for (const x of pedido.resultados || []) await sql`update app.correos_salida set enviado_en = case when ${!x.error} then now() else enviado_en end, error = ${x.error || null} where id = ${x.id}`;
+        return Response.json({ ok: true });
+      }
       const estado = await cargar(sql), libros: any[] = [];
       for (const l of estado.base.libros.values()) {
         const hojas: any[] = [];
