@@ -169,25 +169,35 @@ function a1(ref) {
 
 // Estado base: { libros: Map<id, {id, nombre, hojas: Map<nombre, Hoja>}> }
 // Hoja: { nombre, posicion, filas: Map<n, any[]>, maxFilas, maxCols, oculta, congeladas, rev }
-export function crearBase(filasDb, hojasDb, librosDb) {
+// Las hojas se cargan a pedido: filas === null significa «todavía no leída desde Postgres».
+export function hojaDesdeDb(h) {
+  return { nombre: h.nombre, posicion: h.posicion, filas: null, maxFilas: h.max_filas, maxCols: h.max_cols, oculta: !!h.oculta, congeladas: h.congeladas || 0, rev: Number(h.rev || 0), colsTexto: (h.cols_texto || []).map(Number) };
+}
+export function crearBase(filasDb, hojasDb, librosDb, cargadas) {
   const libros = new Map();
   for (const l of librosDb) libros.set(l.id, { id: l.id, nombre: l.nombre, hojas: new Map() });
   for (const h of hojasDb) {
     const libro = libros.get(h.libro_id); if (!libro) continue;
-    libro.hojas.set(h.nombre, { nombre: h.nombre, posicion: h.posicion, filas: new Map(), maxFilas: h.max_filas, maxCols: h.max_cols, oculta: !!h.oculta, congeladas: h.congeladas || 0, rev: Number(h.rev || 0), colsTexto: (h.cols_texto || []).map(Number) });
+    const hoja = hojaDesdeDb(h);
+    if (!cargadas || cargadas.has(h.libro_id + '\u0000' + h.nombre)) hoja.filas = new Map();
+    libro.hojas.set(h.nombre, hoja);
   }
+  ponerFilas(libros, filasDb);
+  return { libros };
+}
+export function ponerFilas(libros, filasDb) {
   for (const f of filasDb) {
     const hoja = libros.get(f.libro_id)?.hojas.get(f.hoja); if (!hoja) continue;
+    if (!hoja.filas) hoja.filas = new Map();
     const vals = typeof f.valores === 'string' ? JSON.parse(f.valores) : f.valores;
     hoja.filas.set(f.fila, vals.map(decodificar));
   }
-  return { libros };
 }
 
 export function crearEntorno(opciones) {
   const { base, propiedades, respuestas, uuids, ahora, zona = ESTE_TZ, correo = 'oportunicars.cl@gmail.com', url = '' } = opciones;
   // Capa de cambios de esta ejecución.
-  const capa = { hojas: new Map(), props: new Map(), propsBorradas: new Set(), correos: [], log: [], faltan: [] };
+  const capa = { hojas: new Map(), props: new Map(), propsBorradas: new Set(), correos: [], log: [], faltan: [], faltanHojas: new Set() };
   let uuidPos = 0;
   const clave = (libroId, nombre) => libroId + '\u0000' + nombre;
 
@@ -195,8 +205,9 @@ export function crearEntorno(opciones) {
     const k = clave(libroId, nombre);
     let c = capa.hojas.get(k);
     if (!c) {
-      const b = base.libros.get(libroId)?.hojas.get(nombre);
+      let b = base.libros.get(libroId)?.hojas.get(nombre);
       if (!b) return null;
+      if (!b.filas) { capa.faltanHojas.add(k); b = { ...b, filas: new Map() }; }
       c = { libroId, nombre, base: b, filas: new Map(), meta: null, nueva: false, borrada: false, ultima: null };
       capa.hojas.set(k, c);
     }
@@ -481,7 +492,8 @@ export function aplicarABase(base, capa) {
   for (const c of capa.hojas.values()) {
     const libro = base.libros.get(c.libroId); if (!libro) continue;
     if (c.borrada) { libro.hojas.delete(c.renombradaDe || c.nombre); continue; }
-    let h = c.base;
+    let h = libro.hojas.get(c.renombradaDe || c.nombre) || null;
+    if (h && !h.filas) continue; // no está en memoria: se leerá desde Postgres cuando se use
     if (!h) { h = { nombre: c.nombre, filas: new Map(), ...c.meta }; }
     if (c.renombradaDe) { libro.hojas.delete(c.renombradaDe); h.nombre = c.nombre; }
     if (c.meta) Object.assign(h, { posicion: c.meta.posicion, maxFilas: c.meta.maxFilas, maxCols: c.meta.maxCols, oculta: c.meta.oculta, congeladas: c.meta.congeladas });
