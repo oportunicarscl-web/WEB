@@ -223,7 +223,7 @@ Deno.serve(async (req) => {
           t = await r.text();
           out.push({ saltos, scripts: [...t.matchAll(/<script[^>]*src="([^"]+)"/g)].map(m => { try { const x = new URL(m[1], dest); return x.host + x.pathname; } catch (_) { return m[1].slice(0, 60); } }), transmit: /transmit|riskid|drs|tsplatform/i.test(t), largo: t.length, hidden: [...t.matchAll(/<input[^>]*type="hidden"[^>]*>/g)].map(m => (m[0].match(/name="([^"]+)"/) || [])[1] + '=' + ((m[0].match(/value="([^"]*)"/) || [])[1] || '').length) });
           const accion = (t.match(/<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"/) || t.match(/<form[^>]*action="([^"]+)"/) || [])[1] || '';
-          out.push({ paso: 'keycloak', host: u.host, ruta: u.pathname, st: r.status, cf: r.headers.get('cf-mitigated') || r.headers.get('server'), form: !!accion, accionHost: accion ? new URL(accion.replace(/&amp;/g, '&')).host : '', campos: [...t.matchAll(/name="([^"]+)"/g)].map(m => m[1]).slice(0, 15), challenge: /challenge-platform|cf-chl|Just a moment/i.test(t), cookies: [...jar.keys()] });
+          out.push({ paso: 'keycloak', host: u.host, ruta: u.pathname, st: r.status, cf: r.headers.get('cf-mitigated') || r.headers.get('server'), form: !!accion, accionHost: accion.slice(0, 40), campos: [...t.matchAll(/name="([^"]+)"/g)].map(m => m[1]).slice(0, 15), challenge: /challenge-platform|cf-chl|Just a moment/i.test(t), cookies: [...jar.keys()] });
         }
         return Response.json({ ok: true, data: out }, { headers: h });
       }
