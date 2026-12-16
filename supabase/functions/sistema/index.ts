@@ -201,6 +201,24 @@ Deno.serve(async (req) => {
       const clave = await secreto('robot');
       if (!clave || robot !== clave) return new Response('no autorizado', { status: 401, headers: h });
       const p = await req.json();
+      if (p.op === 'biceSonda') {
+        // Sonda temporal: ¿BICE responde al servidor? Sin credenciales.
+        const jar = new Map<string, string>(), out: any[] = [];
+        const guardar = (r: Response) => { for (const c of r.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const i = kv.indexOf('='); jar.set(kv.slice(0, i).trim(), kv.slice(i + 1)); } };
+        const ck = () => [...jar].map(([k, v]) => k + '=' + v).join('; ');
+        const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+        let r = await fetch('https://gw.bice.cl/oauth-agent-banking/login/start', { method: 'POST', headers: { Origin: 'https://banking.bice.cl', Referer: 'https://banking.bice.cl/', 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' }, body: '{}', redirect: 'manual' });
+        guardar(r); let t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch (_) { /* */ }
+        out.push({ paso: 'start', st: r.status, cf: r.headers.get('cf-mitigated') || r.headers.get('server'), json: !!j, claves: j ? Object.keys(j) : t.slice(0, 120), cookies: [...jar.keys()] });
+        if (j?.authorizationRequestUrl) {
+          const u = new URL(j.authorizationRequestUrl);
+          r = await fetch(j.authorizationRequestUrl, { headers: { 'User-Agent': UA, Accept: 'text/html', Referer: 'https://banking.bice.cl/' }, redirect: 'manual' });
+          guardar(r); t = await r.text();
+          const accion = (t.match(/<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"/) || t.match(/<form[^>]*action="([^"]+)"/) || [])[1] || '';
+          out.push({ paso: 'keycloak', host: u.host, ruta: u.pathname, st: r.status, cf: r.headers.get('cf-mitigated') || r.headers.get('server'), form: !!accion, accionHost: accion ? new URL(accion.replace(/&amp;/g, '&')).host : '', campos: [...t.matchAll(/name="([^"]+)"/g)].map(m => m[1]).slice(0, 15), challenge: /challenge-platform|cf-chl|Just a moment/i.test(t), cookies: [...jar.keys()] });
+        }
+        return Response.json({ ok: true, data: out }, { headers: h });
+      }
       if (p.op !== 'cartola') throw new Error('Operación inválida.');
       const pedido = { accountId: String(p.accountId || ''), requestId: String(p.requestId || ''), format: String(p.format || ''), opening: p.opening, offset: Number(p.offset || 0), rows: p.rows };
       const actor = { id: 'ROBOT-CARTOLAS', name: 'Alex', email: 'robot@oportunicars.cl', manage: true, roles: ['ROBOT'] };
