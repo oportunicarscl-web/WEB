@@ -78,6 +78,33 @@ export function codificar(v) {
   return String(v);
 }
 const vacia = v => v === '' || v === null || v === undefined;
+
+// Lo que hace Google Sheets con un texto al escribirlo con setValues (configuración regional México,
+// zona horaria de la planilla America/Los_Angeles): el apóstrofo inicial fuerza texto y no se guarda;
+// en columnas que no tienen formato «texto sin formato» convierte números, fechas y VERDADERO/FALSO.
+const TZ_PLANILLA = 'America/Los_Angeles';
+function medianocheEn(tz, y, m, d, H = 0, M = 0, S = 0) {
+  const pared = Date.UTC(y, m - 1, d, H, M, S);
+  const off = ms => { const p = partes(new Date(ms), tz); return Date.UTC(p.y, p.M - 1, p.d, p.H, p.m, p.s) - Math.floor(ms / 1000) * 1000; };
+  let ms = pared - off(pared); ms = pared - off(ms); return new Date(ms);
+}
+function fechaValida(y, m, d) { const f = new Date(Date.UTC(y, m - 1, d)); return f.getUTCFullYear() === y && f.getUTCMonth() === m - 1 && f.getUTCDate() === d; }
+export function interpretarComoSheets(v, columnaTexto) {
+  if (typeof v !== 'string') return v;
+  if (v.startsWith("'")) return v.slice(1);
+  if (columnaTexto) return v;
+  const s = v.trim();
+  if (!s) return v;
+  if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return Number(s);
+  if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return Number(s.replace(/,/g, ''));
+  if (/^[+-]?\d+(\.\d+)?%$/.test(s)) return Number(s.slice(0, -1)) / 100;
+  if (/^(true|false|verdadero|falso)$/i.test(s)) return /^(true|verdadero)$/i.test(s);
+  let m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+  if (m && !/T/.test(s) && fechaValida(+m[1], +m[2], +m[3])) return medianocheEn(TZ_PLANILLA, +m[1], +m[2], +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (m && fechaValida(+m[3], +m[2], +m[1])) return medianocheEn(TZ_PLANILLA, +m[3], +m[2], +m[1]);
+  return v;
+}
 const copiarValor = v => v instanceof Date ? new Date(v.getTime()) : v;
 
 // ---------- SHA-256 síncrono (Utilities.computeDigest) ----------
@@ -147,7 +174,7 @@ export function crearBase(filasDb, hojasDb, librosDb) {
   for (const l of librosDb) libros.set(l.id, { id: l.id, nombre: l.nombre, hojas: new Map() });
   for (const h of hojasDb) {
     const libro = libros.get(h.libro_id); if (!libro) continue;
-    libro.hojas.set(h.nombre, { nombre: h.nombre, posicion: h.posicion, filas: new Map(), maxFilas: h.max_filas, maxCols: h.max_cols, oculta: !!h.oculta, congeladas: h.congeladas || 0, rev: Number(h.rev || 0) });
+    libro.hojas.set(h.nombre, { nombre: h.nombre, posicion: h.posicion, filas: new Map(), maxFilas: h.max_filas, maxCols: h.max_cols, oculta: !!h.oculta, congeladas: h.congeladas || 0, rev: Number(h.rev || 0), colsTexto: (h.cols_texto || []).map(Number) });
   }
   for (const f of filasDb) {
     const hoja = libros.get(f.libro_id)?.hojas.get(f.hoja); if (!hoja) continue;
@@ -193,13 +220,14 @@ export function crearEntorno(opciones) {
     return max;
   }
   function escribir(c, r, col, valores) {
+    const texto = meta(c).colsTexto || [];
     for (let i = 0; i < valores.length; i++) {
       const n = r + i, actual = fila(c, n), nueva = actual ? actual.slice() : [];
       const vals = valores[i];
       for (let j = 0; j < vals.length; j++) {
         while (nueva.length < col - 1 + j) nueva.push('');
         const v = vals[j];
-        nueva[col - 1 + j] = v === null || v === undefined ? '' : v instanceof Date ? new Date(v.getTime()) : v;
+        nueva[col - 1 + j] = v === null || v === undefined ? '' : v instanceof Date ? new Date(v.getTime()) : interpretarComoSheets(v, texto.includes(col + j));
       }
       c.filas.set(n, nueva);
     }
@@ -311,7 +339,7 @@ export function crearEntorno(opciones) {
         if (estadoHoja(id, nombre)) throw new Error('Ya existe una hoja con el nombre "' + nombre + '".');
         const posicion = pos !== undefined ? pos : hojasDe(id).length;
         const k = clave(id, nombre);
-        capa.hojas.set(k, { libroId: id, nombre, base: null, filas: new Map(), meta: { nombre, posicion, maxFilas: 1000, maxCols: 26, oculta: false, congeladas: 0, rev: 0 }, nueva: true, borrada: false, ultima: null });
+        capa.hojas.set(k, { libroId: id, nombre, base: null, filas: new Map(), meta: { nombre, posicion, maxFilas: 1000, maxCols: 26, oculta: false, congeladas: 0, rev: 0, colsTexto: [] }, nueva: true, borrada: false, ultima: null });
         return Hoja(id, nombre);
       },
       deleteSheet(h) { const c = estadoHoja(id, h.getName()); if (c) c.borrada = true; },

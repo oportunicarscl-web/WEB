@@ -21,7 +21,7 @@ function cors(origen: string | null) {
 
 // Carga el estado; en caliente solo relee las hojas cuya revisión cambió.
 async function cargar(db: any): Promise<Estado> {
-  const hojas = await db`select libro_id, nombre, posicion, max_filas, max_cols, oculta, congeladas, rev from app.hojas`;
+  const hojas = await db`select libro_id, nombre, posicion, max_filas, max_cols, oculta, congeladas, rev, cols_texto from app.hojas`;
   const revs = new Map<string, number>(hojas.map((h: any) => [h.libro_id + '\u0000' + h.nombre, Number(h.rev)]));
   const libros = await db`select id, nombre from app.libros`;
   if (!CACHE || CACHE.revs.size !== revs.size || [...revs.keys()].some(k => !CACHE!.revs.has(k))) {
