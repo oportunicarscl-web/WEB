@@ -49,12 +49,23 @@ class RobotError(Exception):
 
 
 # ------------------------------------------------------------------ configuración
+LLAVERO = "oportunicars-robot-bice"
+
+
 def secreto(nombre: str) -> str:
-    """Valor de NOMBRE o del archivo en NOMBRE_FILE (secretos de Docker)."""
+    """Valor de NOMBRE, del archivo en NOMBRE_FILE (Docker) o, en Mac, del Llavero (servicio oportunicars-robot-bice)."""
     archivo = os.environ.get(nombre + "_FILE")
     if archivo and Path(archivo).exists():
         return Path(archivo).read_text().strip()
-    return (os.environ.get(nombre) or "").strip()
+    if os.environ.get(nombre):
+        return os.environ[nombre].strip()
+    if sys.platform == "darwin":
+        import subprocess
+        r = subprocess.run(["security", "find-generic-password", "-s", LLAVERO, "-a", nombre, "-w"],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout.strip()
+    return ""
 
 
 @dataclass(frozen=True)
@@ -85,7 +96,7 @@ def config() -> Config:
                   url=os.environ.get("OC_URL") or "https://lxyqosqgvkgjybgffdob.supabase.co/functions/v1/sistema",
                   cuenta_id=os.environ.get("OC_CUENTA_ID") or "CTA-BANCO-CHILE",
                   cuenta_bice=os.environ.get("BICE_CUENTA") or "24-00518-6", horas=tuple(horas),
-                  datos=Path(os.environ.get("ROBOT_DATOS") or "/datos"), avisos=os.environ.get("ROBOT_AVISOS_URL") or None)
+                  datos=Path(os.environ.get("ROBOT_DATOS") or (Path.home() / "Library/Application Support/oportunicars-robot-bice" if sys.platform == "darwin" else "/datos")), avisos=os.environ.get("ROBOT_AVISOS_URL") or None)
 
 
 def rut_con_guion(rut: str) -> str:

@@ -29,6 +29,8 @@ docker compose run --rm robot-bice --ahora                # primera pasada real
 docker compose up -d                                      # queda corriendo: 09:20 y 18:20
 ```
 
+**En un Mac** (sin Docker): `bash instalar-mac.sh` — pide las claves (quedan en el Llavero), prueba y deja el robot como servicio.
+
 Avisos opcionales (ntfy u otro webhook que reciba texto): `ROBOT_AVISOS_URL=https://ntfy.sh/<tu-tema>` en un `.env` junto a `compose.yaml`.
 
 ## Operación
