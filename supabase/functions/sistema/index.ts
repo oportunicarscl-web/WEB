@@ -199,14 +199,14 @@ Deno.serve(async (req) => {
     const robot = req.headers.get('x-oc-robot');
     if (robot) {
       const clave = await secreto('robot');
-      if (!clave || robot !== clave) return new Response('no autorizado', { status: 401 });
+      if (!clave || robot !== clave) return new Response('no autorizado', { status: 401, headers: h });
       const p = await req.json();
       if (p.op !== 'cartola') throw new Error('Operación inválida.');
       const pedido = { accountId: String(p.accountId || ''), requestId: String(p.requestId || ''), format: String(p.format || ''), opening: p.opening, offset: Number(p.offset || 0), rows: p.rows };
       const actor = { id: 'ROBOT-CARTOLAS', name: 'Alex', email: 'robot@oportunicars.cl', manage: true, roles: ['ROBOT'] };
       const r = await correr(b => b.funciones.ocCartolaImport_(pedido, actor), false, 'robot:cartola');
       await bitacora('robot:cartola', Date.now() - t0, true, null);
-      return Response.json({ ok: true, data: { batch: r.batch, nuevos: (r.saved || []).length, repetidos: r.skipped || 0 } });
+      return Response.json({ ok: true, data: { batch: r.batch, nuevos: (r.saved || []).length, repetidos: r.skipped || 0 } }, { headers: h });
     }
     if (resp) {
       if (resp !== (await secreto('respaldo'))) return new Response('no autorizado', { status: 401 });
