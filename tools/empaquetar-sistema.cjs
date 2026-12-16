@@ -3,12 +3,14 @@
 // El código queda idéntico; solo se envuelve en una función que recibe los servicios simulados.
 const fs = require('fs'), path = require('path');
 const raiz = path.join(__dirname, '..');
-const orden = ['Codigo.gs', 'movi.gs', 'Carga.gs'];
+const orden = ['Codigo.gs', 'movi.gs', '../CorreoSistema.gs', 'Carga.gs'];
 const servicios = ['SpreadsheetApp', 'PropertiesService', 'LockService', 'UrlFetchApp', 'Utilities', 'ScriptApp', 'MailApp', 'GmailApp', 'CacheService', 'Session', 'ContentService', 'HtmlService', 'DriveApp', 'Logger', 'console', 'Date'];
 let codigo = '', nombres = new Set();
 for (const f of orden) {
   const t = fs.readFileSync(path.join(raiz, 'backend/desplegado', f), 'utf8');
   codigo += `\n// ===== ${f} =====\n` + t + '\n';
+  // En Apps Script los var son globales; aquí quedan dentro de la función, así que el motor del correo se publica a mano.
+  if (f.endsWith('CorreoSistema.gs')) codigo += 'globalThis.OCMailSystemCore = OCMailSystemCore;\n';
   for (const m of t.matchAll(/^function\s+([A-Za-z_$][\w$]*)\s*\(/gm)) nombres.add(m[1]);
 }
 const salida = `// GENERADO por tools/empaquetar-sistema.cjs — no editar a mano.
