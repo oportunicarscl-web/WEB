@@ -26,6 +26,7 @@ function cors(origen: string | null) {
 async function cargar(db: any): Promise<Estado> {
   const hojas = await db`select libro_id, nombre, posicion, max_filas, max_cols, oculta, congeladas, rev, cols_texto from app.hojas`;
   const revs = new Map<string, number>(hojas.map((h: any) => [h.libro_id + '\u0000' + h.nombre, Number(h.rev)]));
+  const releer: string[] = [];
   if (!CACHE) {
     const libros = await db`select id, nombre from app.libros`;
     CACHE = { base: crearBase([], hojas, libros, new Set()), revs };
@@ -36,10 +37,12 @@ async function cargar(db: any): Promise<Estado> {
     if (!libro) { CACHE = null; return cargar(db); }
     const actual = libro.hojas.get(h.nombre);
     if (!actual) { libro.hojas.set(h.nombre, hojaDesdeDb(h)); continue; }
-    if (CACHE.revs.get(k) !== Number(h.rev)) { libro.hojas.set(h.nombre, hojaDesdeDb(h)); } // se relee si se usa
+    if (CACHE.revs.get(k) !== Number(h.rev)) { const cargada = !!actual.filas; libro.hojas.set(h.nombre, hojaDesdeDb(h)); if (cargada) releer.push(k); }
   }
   for (const libro of CACHE.base.libros.values()) for (const n of [...libro.hojas.keys()]) if (!revs.has(libro.id + '\u0000' + n)) libro.hojas.delete(n);
   CACHE.revs = revs;
+  // Las hojas que ya estaban en memoria y cambiaron se releen de inmediato (así la acción corre una sola vez).
+  if (releer.length) await cargarHojas(db, CACHE, releer);
   return CACHE;
 }
 async function cargarHojas(db: any, estado: Estado, claves: string[]) {
