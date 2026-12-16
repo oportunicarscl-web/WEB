@@ -45,7 +45,7 @@ async function cargar(db: any): Promise<Estado> {
 async function cargarHojas(db: any, estado: Estado, claves: string[]) {
   const pares = claves.map(k => k.split('\u0000'));
   const filas = await db`select f.libro_id, f.hoja, f.fila, f.valores from app.filas f
-    join json_to_recordset(${JSON.stringify(pares.map(([l, h]) => ({ l, h })))}::json) as x(l text, h text) on f.libro_id = x.l and f.hoja = x.h`;
+    join jsonb_to_recordset(${db.json(pares.map(([l, h]) => ({ l, h })))}) as x(l text, h text) on f.libro_id = x.l and f.hoja = x.h`;
   for (const [l, h] of pares) { const hoja = estado.base.libros.get(l)?.hojas.get(h); if (hoja && !hoja.filas) hoja.filas = new Map(); }
   ponerFilas(estado.base.libros, filas);
 }
