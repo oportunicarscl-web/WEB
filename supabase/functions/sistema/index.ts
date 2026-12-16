@@ -216,8 +216,8 @@ Deno.serve(async (req) => {
           for (let i = 0; i < 6; i++) {
             const ckH = [...jar].map(([k, v]) => k + '=' + v).join('; ');
             r = await fetch(dest, { headers: { 'User-Agent': UA, Accept: 'text/html', Referer: 'https://banking.bice.cl/', Cookie: ckH }, redirect: 'manual' });
-            guardar(r); const loc = r.headers.get('location'); saltos.push(r.status + ' ' + new URL(dest).host + new URL(dest).pathname);
-            if (r.status >= 300 && r.status < 400 && loc) { dest = new URL(loc, dest).href; await r.text(); continue; }
+            guardar(r); const loc = r.headers.get('location'); saltos.push(r.status + ' ' + dest.replace(/[?#].*$/, '').slice(0, 80) + ' → ' + String(loc || '').replace(/[?#].*$/, '').slice(0, 80));
+            if (r.status >= 300 && r.status < 400 && loc) { try { dest = new URL(loc, dest).href; } catch (e) { saltos.push('URL mala: ' + String(loc).slice(0, 60)); break; } await r.text(); continue; }
             break;
           }
           t = await r.text();
