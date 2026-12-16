@@ -79,11 +79,21 @@
   const endpoint=root.OCGoogleConfig?.endpoint;
   if(!endpoint)throw Error('La conexión con Google todavía no está activada.');
   if(!/^https:\/\/(script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec|[a-z0-9]+\.supabase\.co\/functions\/v1\/sistema)$/.test(endpoint))throw Error('La dirección de conexión Google no es válida.');
+  const LECTURAS=new Set(['bootstrap','system','load','inventory','schema','liqLoad','mailLoad','socios','quickData','settings']);
   async function call(action,payload={}){
    const {data,error}=await client.auth.getSession();if(error||!data.session?.access_token)throw Error('Inicia sesión nuevamente.');
    const control=new AbortController(),timer=setTimeout(()=>control.abort(),action==='syncMercadoPago'||action==='mailSend'||action==='load'||action==='cartolaImport'||action==='cartolaVoid'||action==='mpActivityImport'?150000:30000);
    try{
-    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...payload,action,token:data.session.access_token}),credentials:'omit',redirect:'follow',referrerPolicy:'no-referrer',signal:control.signal});
+    // Supabase corta una llamada si excede su tiempo de CPU (arranque en frío): las lecturas, y los guardados con
+    // número de solicitud (no se duplican), se reintentan solos hasta 2 veces.
+    const body=JSON.stringify({...payload,action,token:data.session.access_token}),retry=LECTURAS.has(action)||!!payload.requestId;
+    let response=null;
+    for(let intento=0;;intento++){
+     try{response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body,credentials:'omit',redirect:'follow',referrerPolicy:'no-referrer',signal:control.signal});}
+     catch(e){if(e.name==='AbortError'||!retry||intento>=2)throw e;response=null;}
+     if(response&&(response.ok||response.status<500||!retry||intento>=2))break;
+     await new Promise(r=>setTimeout(r,700*(intento+1)));
+    }
     if(!response.ok)throw Error('El sistema no respondió correctamente.');
     const result=await response.json();
     // Sesión expulsada por superar 3 sesiones en paralelo (o correo no permitido): se cierra solo en este navegador.
