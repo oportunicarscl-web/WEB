@@ -124,7 +124,7 @@ function matchExisting(rows,existing){
 // El tipo (Cargos/Abonos) da la dirección. El saldo de partida sale de la línea más antigua pegada;
 // si no coincide con el «Saldo inicial» del encabezado es porque faltan páginas anteriores.
 const MES_CORTO={ene:1,feb:2,mar:3,abr:4,may:5,jun:6,jul:7,ago:8,sep:9,set:9,oct:10,nov:11,dic:12};
-const BICE_MOV=/(\d{1,2}) (ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[a-z]* (\d{4}) (Cargos|Abonos) (\d{4,14}) (.+?) CLP ?(-?[\d.]+) CLP ?(-?[\d.]+)(?= |$)/gi;
+const BICE_MOV=/(\d{1,2}) (ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[a-z]* (\d{4}) (Cargos|Abonos) (?:(\d{4,14}) )?(.+?) CLP ?(-?[\d.]+) CLP ?(-?[\d.]+)(?= |$)/gi;
 const bice={
  id:'bice',name:'Banco BICE',account:/bice/i,
  detect(text){return /\bCLP\b/.test(text)&&/\b(Cargos|Abonos)\b/.test(text)?this.read(text).rows.length:0;},
@@ -133,7 +133,7 @@ const bice={
   while((m=BICE_MOV.exec(flat))){
    const date=isoDate(m[1],MES_CORTO[m[2].toLowerCase()],m[3]),amount=clp(m[7]),balance=clp(m[8]);
    if(!date||!amount||balance===null){ignored++;continue;}
-   rows.push({date,description:m[6].trim(),doc:m[5],amount:Math.abs(amount),balance,direction:/^abono/i.test(m[4])?'ENTRADA':'SALIDA'});
+   rows.push({date,description:m[6].trim(),doc:m[5]||'',amount:Math.abs(amount),balance,direction:/^abono/i.test(m[4])?'ENTRADA':'SALIDA'});
   }
   return {rows:rows.reverse(),ignored};
  },

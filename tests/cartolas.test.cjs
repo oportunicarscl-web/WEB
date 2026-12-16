@@ -109,3 +109,8 @@ test('Backend MP Actividad: valida y cruza igual que la web',()=>{
   assert.notEqual(C.detect('01/12/2026 TRANSFERENCIA 000123456 50.000 1.050.000').id,'bice');
  });
 }
+test('BICE: lee movimientos sin N° de operación (compras con tarjeta)',()=>{
+ const t='Saldo inicial\nCLP 1.000\n11 dic 2026\t\nAbonos\n208973370\t\nAbono por transferencia de Cliente\nCLP 1.000\nCLP 1.851\n10 dic 2026\t\nCargos\n\t\nCargo por Compra en COMERCIO DE PRUEBA\nCLP 149\nCLP 851';
+ const r=C.parse(t);assert.equal(r.format.id,'bice');assert.equal(r.rows.length,2);assert.equal(r.bad,0);
+ assert.equal(r.rows[0].doc,'');assert.equal(r.rows[0].amount,149);assert.equal(r.rows[0].direction,'SALIDA');assert.equal(r.rows[1].doc,'208973370');
+});
