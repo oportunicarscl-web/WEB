@@ -14,6 +14,7 @@ const MAX_REPETICIONES = 120;
 type Estado = { base: any; revs: Map<string, number> };
 // Hojas que usó cada acción la última vez: se cargan juntas antes de correrla (menos repeticiones).
 const APRENDIDO = new Map<string, string[]>();
+const MEDIDA = { cpu: 0, vueltas: 0 };
 let CACHE: Estado | null = null;
 
 function cors(origen: string | null) {
@@ -74,9 +75,11 @@ async function ejecutar(db: any, estado: Estado, props: Map<string, string>, fn:
   const previas = (APRENDIDO.get(accion) || []).filter(k => { const [l, h] = k.split('\u0000'); const hj = estado.base.libros.get(l)?.hojas.get(h); return hj && !hj.filas; });
   if (previas.length) await cargarHojas(db, estado, previas);
   for (let i = 0; i < MAX_REPETICIONES; i++) {
+    MEDIDA.vueltas++; const t0 = performance.now();
     const { G, capa } = crearEntorno({ base: estado.base, propiedades: props, respuestas, uuids, ahora, url: Deno.env.get('SUPABASE_URL') + '/functions/v1/sistema' });
     try {
       const resultado = fn(crearBackend(G));
+      MEDIDA.cpu += performance.now() - t0;
       // Si usó hojas que no estaban en memoria, se leen y se repite (sin hacer llamadas externas con datos incompletos).
       if (capa.faltanHojas.size) { await cargarHojas(db, estado, [...capa.faltanHojas]); continue; }
       // El backend atrapa errores con try/catch: si faltó alguna respuesta externa, se trae y se repite.
@@ -146,7 +149,8 @@ async function escribir(fn: (b: any) => any, respuestas: Map<string, any>, uuids
 }
 
 async function bitacora(accion: string, ms: number, ok: boolean, error: string | null) {
-  try { await sql`insert into app.bitacora (accion, ms, ok, error) values (${accion}, ${ms}, ${ok}, ${error})`; } catch (_) { /* sin bloqueo */ }
+  const cpu = Math.round(MEDIDA.cpu), vueltas = MEDIDA.vueltas; MEDIDA.cpu = 0; MEDIDA.vueltas = 0;
+  try { await sql`insert into app.bitacora (accion, ms, ok, error, cpu_ms, vueltas) values (${accion}, ${ms}, ${ok}, ${error}, ${cpu}, ${vueltas})`; } catch (_) { /* sin bloqueo */ }
 }
 async function secreto(nombre: string) {
   const r = await sql`select valor from app.config where clave = ${nombre}`;
