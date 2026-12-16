@@ -15,6 +15,7 @@ type Estado = { base: any; revs: Map<string, number> };
 // Hojas que usó cada acción la última vez: se cargan juntas antes de correrla (menos repeticiones).
 const APRENDIDO = new Map<string, string[]>();
 const MEDIDA = { cpu: 0, vueltas: 0 };
+let guardarAprendido = false;
 let CACHE: Estado | null = null;
 
 function cors(origen: string | null) {
@@ -31,6 +32,7 @@ async function cargar(db: any): Promise<Estado> {
   if (!CACHE) {
     const libros = await db`select id, nombre from app.libros`;
     CACHE = { base: crearBase([], hojas, libros, new Set()), revs };
+    if (!APRENDIDO.size) { try { const a = await db`select valor from app.config where clave = 'aprendido'`; if (a.length) for (const [k, v] of Object.entries(JSON.parse(a[0].valor))) APRENDIDO.set(k, v as string[]); } catch (_) { /* */ } }
     return CACHE;
   }
   for (const h of hojas) {
@@ -84,7 +86,7 @@ async function ejecutar(db: any, estado: Estado, props: Map<string, string>, fn:
       if (capa.faltanHojas.size) { await cargarHojas(db, estado, [...capa.faltanHojas]); continue; }
       // El backend atrapa errores con try/catch: si faltó alguna respuesta externa, se trae y se repite.
       if (capa.faltan.length) { await traer(capa.faltan, respuestas); continue; }
-      if (accion) APRENDIDO.set(accion, [...capa.hojas.keys()]);
+      if (accion) { const usadas = [...capa.hojas.keys()].sort(), antes = (APRENDIDO.get(accion) || []).slice().sort(); APRENDIDO.set(accion, usadas); if (usadas.join('|') !== antes.join('|')) guardarAprendido = true; }
       return { resultado, capa };
     } catch (e) {
       if (capa.faltanHojas.size) { await cargarHojas(db, estado, [...capa.faltanHojas]); continue; }
@@ -123,8 +125,8 @@ async function guardar(tx: any, capa: any) {
 const hayCambios = (capa: any) => { const c = cambios(capa); return c.hojas.length || c.props.length || c.borrar.length || c.correos.length; };
 
 // Lecturas sin candado; si dejaron cambios (p. ej. registro de sesión) o es escritura, se repite dentro del candado.
-async function correr(fn: (b: any) => any, lectura: boolean, accion = '') {
-  const respuestas = new Map<string, any>(), uuids: string[] = [];
+async function correr(fn: (b: any) => any, lectura: boolean, accion = '', iniciales?: Map<string, any>) {
+  const respuestas = iniciales || new Map<string, any>(), uuids: string[] = [];
   if (lectura) {
     const estado = await cargar(sql), props = await propiedades(sql);
     const r = await ejecutar(sql, estado, props, fn, respuestas, uuids, accion);
@@ -148,8 +150,24 @@ async function escribir(fn: (b: any) => any, respuestas: Map<string, any>, uuids
   });
 }
 
+// La verificación de sesión del backend (ocActor_) es siempre la misma consulta: se hace antes de correr la acción.
+const SESIONES = new Map<string, { r: any; en: number }>();
+async function precargarSesion(texto: string, respuestas: Map<string, any>) {
+  let token = ''; try { token = String(JSON.parse(texto).token || ''); } catch (_) { return; }
+  if (token.length < 30 || token.length > 10000) return;
+  const props = await propiedades(sql), base = props.get('OC_SUPABASE_URL') || '', key = props.get('OC_SUPABASE_KEY') || '';
+  if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base)) return;
+  const url = base + '/auth/v1/user', headers = { apikey: key, Authorization: 'Bearer ' + token };
+  const llave = JSON.stringify(['GET', url, headers, null]), guardada = SESIONES.get(llave);
+  if (guardada && Date.now() - guardada.en < 60000) { respuestas.set(llave, guardada.r); return; }
+  await traer([{ llave, url, method: 'GET', headers, body: undefined, mute: true, follow: true }], respuestas);
+  const r = respuestas.get(llave); if (r && r.status === 200) SESIONES.set(llave, { r, en: Date.now() });
+  if (SESIONES.size > 200) SESIONES.clear();
+}
+
 async function bitacora(accion: string, ms: number, ok: boolean, error: string | null) {
   const cpu = Math.round(MEDIDA.cpu), vueltas = MEDIDA.vueltas; MEDIDA.cpu = 0; MEDIDA.vueltas = 0;
+  if (guardarAprendido) { guardarAprendido = false; try { await sql`insert into app.config (clave, valor) values ('aprendido', ${JSON.stringify(Object.fromEntries(APRENDIDO))}) on conflict (clave) do update set valor = excluded.valor`; } catch (_) { /* */ } }
   try { await sql`insert into app.bitacora (accion, ms, ok, error, cpu_ms, vueltas) values (${accion}, ${ms}, ${ok}, ${error}, ${cpu}, ${vueltas})`; } catch (_) { /* sin bloqueo */ }
 }
 async function secreto(nombre: string) {
@@ -207,7 +225,8 @@ Deno.serve(async (req) => {
     const texto = await req.text();
     let accion = '';
     try { accion = String(JSON.parse(texto).action || ''); } catch (_) { /* doPost responde el error */ }
-    const r = await correr(b => b.doPost({ postData: { contents: texto, type: 'text/plain', length: texto.length }, parameter: {}, contentLength: texto.length }), LECTURAS.has(accion), accion);
+    const iniciales = new Map<string, any>(); await precargarSesion(texto, iniciales);
+    const r = await correr(b => b.doPost({ postData: { contents: texto, type: 'text/plain', length: texto.length }, parameter: {}, contentLength: texto.length }), LECTURAS.has(accion), accion, iniciales);
     const cuerpo = r ? r.contenido : JSON.stringify({ ok: false, error: 'Sin respuesta.' });
     let ok = true, error = null; if (cuerpo.length < 2000) { try { const j = JSON.parse(cuerpo); ok = !!j.ok; error = j.error || null; } catch (_) { /* */ } }
     await bitacora(accion, Date.now() - t0, ok, error);
