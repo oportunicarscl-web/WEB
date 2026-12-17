@@ -228,6 +228,16 @@ async (cuenta) => {
 """
 
 
+def guardar_captura(page, cfg: Config) -> None:
+    """Deja una captura de la pantalla donde se quedó (solo en este equipo) para diagnosticar."""
+    try:
+        destino = cfg.datos / "ultimo-error.png"
+        page.screenshot(path=str(destino), full_page=False)
+        log.info("captura del error: %s (página: %s)", destino, page.url.split("?")[0])
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def leer_bice(cfg: Config) -> dict[str, Any]:
     """Entra a BICE en Chromium y trae la cartola provisoria completa desde la API del portal."""
     from playwright.sync_api import sync_playwright
@@ -242,13 +252,28 @@ def leer_bice(cfg: Config) -> dict[str, Any]:
         page = ctx.new_page()
         try:
             page.goto(PORTAL, wait_until="domcontentloaded", timeout=60000)
-            dentro = lambda: "banking.bice.cl" in page.url and "login" not in page.url  # noqa: E731
-            for _ in range(30):  # la página decide sola si la sesión guardada sirve o manda al login
-                if dentro() or page.locator("#username").count():
-                    break
+
+            def sesion_lista() -> bool:
+                """Dentro del portal y con la sesión entregada por BICE (csrf en sessionStorage)."""
+                try:
+                    return "banking.bice.cl" in page.url and bool(page.evaluate("() => sessionStorage.getItem('csrf')"))
+                except Exception:  # noqa: BLE001 — la página está navegando
+                    return False
+
+            def en_login() -> bool:
+                """El formulario de ingreso de BICE está a la vista."""
+                try:
+                    return "login.bice.cl" in page.url and page.locator("#username").is_visible()
+                except Exception:  # noqa: BLE001
+                    return False
+
+            limite = time.time() + 90  # el portal decide solo: sesión guardada válida → adentro; si no → login
+            while time.time() < limite and not (sesion_lista() or en_login()):
                 page.wait_for_timeout(1000)
-            if not dentro():
-                page.locator("#username").wait_for(state="visible", timeout=45000)
+            if not sesion_lista():
+                if not en_login():
+                    guardar_captura(page, cfg)
+                    raise RobotError("BICE no mostró ni el portal ni el formulario de ingreso en 90 segundos.")
                 page.locator("#username").click()
                 page.locator("#username").press_sequentially(rut_con_guion(cfg.rut), delay=70)
                 page.locator("#password").click()
@@ -256,16 +281,22 @@ def leer_bice(cfg: Config) -> dict[str, Any]:
                 page.wait_for_timeout(500)
                 page.locator("#kc-login").click()
                 avisado, limite = False, time.time() + 300
-                while not dentro() and time.time() < limite:
+                while not sesion_lista() and time.time() < limite:
                     page.wait_for_timeout(2000)
-                    texto = page.inner_text("body", timeout=5000) if page.locator("body").count() else ""
+                    try:
+                        texto = page.inner_text("body", timeout=5000)
+                    except Exception:  # noqa: BLE001
+                        texto = ""
                     if CLAVE_MALA.search(texto):
-                        raise RobotError("BICE rechazó el RUT o la clave Internet. Revisa los secretos del robot.")
+                        guardar_captura(page, cfg)
+                        raise RobotError("BICE rechazó el RUT o la clave Internet. Revisa las claves del robot.")
                     if not avisado and APROBAR.search(texto):
-                        avisar(cfg, "Robot BICE: aprueba el ingreso en BICE Pass (José Tomás). Espero 5 minutos.")
+                        avisar(cfg, "Robot BICE: aprueba el ingreso en BICE Pass. Espero 5 minutos.")
                         avisado = True
-                if not dentro():
+                if not sesion_lista():
+                    guardar_captura(page, cfg)
                     raise RobotError("No pude entrar a BICE en 5 minutos (¿falta aprobar en BICE Pass?).")
+            log.info("sesión BICE lista")
             page.wait_for_timeout(3000)
             datos = page.evaluate(LEER_JS, cfg.cuenta_bice)
             ctx.storage_state(path=str(sesion))  # BICE recuerda el equipo: menos aprobaciones la próxima vez
