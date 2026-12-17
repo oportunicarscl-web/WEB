@@ -362,6 +362,24 @@ def navegar_cartola(page, cfg: Config, conocidas: set[str]) -> dict[str, Any]:
         return any(huella(cfg.cuenta_id, x) in conocidas for x in rows)
 
     n = 1
+    base = paginas[0]  # encabezado y pie de la cartola (solo vienen en la primera respuesta)
+    if total > 1 and not ya_cargada(paginas[0]):
+        # Más filas por página = menos clics: sube «Filas por página» a 40 (el máximo del portal).
+        try:
+            pausa(page)
+            page.locator("div.single-container").last.click()
+            opcion = page.locator("span.label.header-ellipsis", has_text=re.compile(r"^\s*40\s*$")).last
+            opcion.wait_for(state="visible", timeout=10000)
+            with _espera_cartola(page) as r:
+                opcion.evaluate("el => (el.closest('li,[role=option]') || el).click()")
+            primera40 = _cartola_de(r.value)
+            if primera40.get("operations"):
+                paginas = [primera40]
+                items = int(pag.get("totalItems") or 0) or len(primera40["operations"])
+                total = max(1, -(-items // 40))
+                log.info("40 filas por página: %s páginas", total)
+        except Exception as exc:  # noqa: BLE001 — si no se pudo, sigue con 10 por página
+            log.info("no pude cambiar a 40 filas por página (%s); sigo con 10", type(exc).__name__)
     while n < total and not ya_cargada(paginas[-1]):
         pausa(page)
         with _espera_cartola(page) as r:
@@ -371,7 +389,7 @@ def navegar_cartola(page, cfg: Config, conocidas: set[str]) -> dict[str, Any]:
         log.info("página %s de %s", n, total)
     if ya_cargada(paginas[-1]):
         log.info("encontré movimientos ya cargados en la página %s: no sigo", n)
-    cab, pie = paginas[0].get("dataHeader") or {}, paginas[0].get("dataFooter") or {}
+    cab, pie = base.get("dataHeader") or {}, base.get("dataFooter") or {}
     pausa(page)
     return {"opening": pie.get("openingBalance"), "contable": cab.get("ledgerBalanceAmount"),
             "ops": [o for p in paginas for o in (p.get("operations") or [])], "paginas": n, "total_paginas": total}
