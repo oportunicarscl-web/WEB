@@ -167,3 +167,14 @@ def test_pausa_entre_pasos(monkeypatch):
     for _ in range(20):
         robot.pausa(P())
     assert all(5000 <= ms <= 10000 for ms in esperas)
+
+
+def test_pagina_siguiente_viene_como_lista():
+    class R:
+        status = 200
+        def __init__(self, j): self._j = j
+        def json(self): return self._j
+    assert robot._cartola_de(R(CARTOLA["ops"][:3]))["operations"] == CARTOLA["ops"][:3]
+    assert robot._cartola_de(R({"operations": [], "pagination": {"totalPages": 1}}))["operations"] == []
+    with pytest.raises(robot.RobotError):
+        robot._cartola_de(R({"errorCode": "X"}))

@@ -264,6 +264,8 @@ def _cartola_de(resp) -> dict[str, Any]:
         j = resp.json()
     except Exception:  # noqa: BLE001
         raise RobotError("BICE respondió la cartola en un formato que no es JSON") from None
+    if isinstance(j, list):  # desde la página 2, BICE manda solo la lista de movimientos, sin encabezado
+        return {"operations": j}
     if not isinstance(j, dict) or not isinstance(j.get("operations"), list):
         raise RobotError("BICE respondió sin lista de movimientos; forma: " + json.dumps(_forma(j))[:300])
     return j
