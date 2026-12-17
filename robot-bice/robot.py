@@ -379,11 +379,15 @@ def navegar_cartola(page, cfg: Config, conocidas: set[str]) -> dict[str, Any]:
                 total = max(1, -(-items // 40))
                 log.info("40 filas por página: %s páginas", total)
         except Exception as exc:  # noqa: BLE001 — si no se pudo, sigue con 10 por página
-            log.info("no pude cambiar a 40 filas por página (%s); sigo con 10", type(exc).__name__)
+            log.info("no pude cambiar a 40 filas por página (%s: %s); sigo con 10", type(exc).__name__, str(exc)[:300])
     while n < total and not ya_cargada(paginas[-1]):
         pausa(page)
+        siguiente = page.get_by_text(re.compile(r"^\s*Siguiente\s*$")).first
+        if not siguiente.is_enabled():
+            log.info("«Siguiente» está deshabilitado en la página %s: es la última", n)
+            break
         with _espera_cartola(page) as r:
-            page.get_by_text(re.compile(r"^\s*Siguiente\s*$")).first.click()
+            siguiente.click(timeout=15000)
         paginas.append(_cartola_de(r.value))
         n += 1
         log.info("página %s de %s", n, total)
