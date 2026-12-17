@@ -65,35 +65,68 @@ def test_rut_y_montos():
     assert robot.entero("1.000") == 1000 and robot.entero(-5) == -5 and robot.entero(None) == 0
 
 
-def test_pasada_envia_por_lotes_encadenados(monkeypatch):
-    monkeypatch.setattr(robot, "LOTE", 4)
-    vistos = []
-
+def servidor_con(conocidas, vistos, nuevos_por_lote=None):
     def servidor(req):
         assert req.headers["x-oc-robot"] == "s" * 48
         b = json.loads(req.content)
+        if b["op"] == "conocidos":
+            return httpx.Response(200, json={"ok": True, "data": {"huellas": sorted(conocidas)}})
         vistos.append(b)
-        return httpx.Response(200, json={"ok": True, "data": {"nuevos": 1, "repetidos": len(b["rows"]) - 1}})
+        n = len(b["rows"]) if nuevos_por_lote is None else nuevos_por_lote
+        return httpx.Response(200, json={"ok": True, "data": {"nuevos": n, "repetidos": len(b["rows"]) - n}})
+    return httpx.Client(transport=httpx.MockTransport(servidor))
 
-    res = robot.pasada(cfg(), leer=lambda c: CARTOLA, http=httpx.Client(transport=httpx.MockTransport(servidor)))
-    assert res == {"movimientos": 10, "desde": "2026-12-15", "hasta": "2026-12-16", "cuadra": True,
-                   "nuevos": 3, "repetidos": 7, "enviado": True}
+
+def test_primera_vez_envia_todo_por_lotes(monkeypatch):
+    monkeypatch.setattr(robot, "LOTE", 4)
+    vistos = []
+    res = robot.pasada(cfg(), leer=lambda c, k: CARTOLA, http=servidor_con(set(), vistos))
+    assert res["leidos"] == 10 and res["nuevos"] == 10 and res["enviado"] is True
     assert [len(b["rows"]) for b in vistos] == [4, 4, 2]
     assert vistos[0]["opening"] == 3_175_551 and vistos[1]["opening"] == vistos[0]["rows"][-1]["balance"]
     assert {b["format"] for b in vistos} == {"bice"} and len({b["requestId"] for b in vistos}) == 3
 
 
+def test_diario_solo_envia_lo_posterior_a_lo_ya_cargado():
+    _, rows = robot.filas(CARTOLA)
+    ya = {robot.huella("CTA-BANCO-CHILE", r) for r in rows[:7]}  # Oportunicars ya tiene los 7 más antiguos
+    vistos = []
+    res = robot.pasada(cfg(), leer=lambda c, k: CARTOLA, http=servidor_con(ya, vistos))
+    assert res["nuevos"] == 3 and res["ya_estaban_en_oportunicars"] == 7
+    assert len(vistos) == 1 and len(vistos[0]["rows"]) == 3
+    assert vistos[0]["opening"] == rows[6]["balance"]  # parte desde el saldo del último ya cargado
+    assert vistos[0]["rows"][0]["doc"] == rows[7]["doc"]
+
+
+def test_nada_nuevo_no_envia():
+    _, rows = robot.filas(CARTOLA)
+    ya = {robot.huella("CTA-BANCO-CHILE", r) for r in rows}
+    vistos = []
+    res = robot.pasada(cfg(), leer=lambda c, k: CARTOLA, http=servidor_con(ya, vistos))
+    assert res["nuevos"] == 0 and res["enviado"] is False and vistos == []
+
+
+def test_huella_igual_a_la_de_oportunicars():
+    _, rows = robot.filas(CARTOLA)
+    assert robot.huella("CTA-BANCO-CHILE", rows[0]) == "CARTOLA|CTA-BANCO-CHILE|2026-12-15|SALIDA|17814426|-14638875|"
+
+
 def test_prueba_no_envia():
-    res = robot.pasada(cfg(), prueba=True, leer=lambda c: CARTOLA,
-                       http=httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("no debía enviar"))))
-    assert res["enviado"] is False and res["movimientos"] == 10
+    vistos = []
+    res = robot.pasada(cfg(), prueba=True, leer=lambda c, k: CARTOLA, http=servidor_con(set(), vistos))
+    assert res["enviado"] is False and res["leidos"] == 10 and vistos == []
 
 
 def test_errores_de_oportunicars():
-    for resp, texto in ((httpx.Response(401), "clave del robot"),
-                        (httpx.Response(200, json={"ok": False, "error": "Descuadre en la línea 3"}), "Descuadre")):
-        with pytest.raises(robot.RobotError, match=texto):
-            robot.pasada(cfg(), leer=lambda c: CARTOLA, http=httpx.Client(transport=httpx.MockTransport(lambda r, x=resp: x)))
+    with pytest.raises(robot.RobotError, match="clave del robot"):
+        robot.pasada(cfg(), leer=lambda c, k: CARTOLA, http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401))))
+
+    def malo(req):
+        if json.loads(req.content)["op"] == "conocidos":
+            return httpx.Response(200, json={"ok": True, "data": {"huellas": []}})
+        return httpx.Response(200, json={"ok": False, "error": "Descuadre en la línea 3"})
+    with pytest.raises(robot.RobotError, match="Descuadre"):
+        robot.pasada(cfg(), leer=lambda c, k: CARTOLA, http=httpx.Client(transport=httpx.MockTransport(malo)))
 
 
 def test_proxima_hora():

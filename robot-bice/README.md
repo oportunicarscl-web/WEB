@@ -4,7 +4,7 @@ Contenedor que corre en **PROD01**. Dos veces al día (09:20 y 18:20, hora de Sa
 
 1. **Abre** el Nuevo Portal Empresas de BICE en un Chromium real (pantalla virtual, sin trucos de identidad)
    y **entra** con el RUT y la clave Internet guardados como secretos de Docker.
-2. **Saca** la cartola provisoria completa (todas las páginas) desde la misma API que usa la página del banco.
+2. **Saca** los movimientos navegando como una persona («Cartola provisoria», «Siguiente», pausas de 5-10 s) hasta llegar a uno que Oportunicars ya tiene: a diario basta la primera página.
 3. **Compara**: cada saldo = saldo anterior ± monto, y el último = saldo contable. Si no cuadra, no envía nada.
 4. **Postea** a Oportunicars (función `sistema`, cabecera `x-oc-robot`). Oportunicars guarda solo lo nuevo
    (fecha, sentido, monto, saldo y N° de operación); lo ya importado (también lo pegado a mano) se cuenta como repetido.
@@ -32,6 +32,13 @@ docker compose up -d                                      # queda corriendo: 09:
 **En un Mac** (sin Docker): `bash instalar-mac.sh` — pide las claves (quedan en el Llavero), prueba y deja el robot como servicio.
 
 Avisos opcionales (ntfy u otro webhook que reciba texto): `ROBOT_AVISOS_URL=https://ntfy.sh/<tu-tema>` en un `.env` junto a `compose.yaml`.
+
+## Grabar cómo navegas (para ajustar botones)
+
+```bash
+cd ~/scripts/oportunicars-robot-bice && .venv/bin/python robot.py --grabar
+```
+Entra a BICE y deja la ventana abierta. Cada clic y la forma de cada respuesta del banco (sin montos ni claves) quedan en `grabacion.jsonl`. Cierra la ventana para terminar.
 
 ## Operación
 

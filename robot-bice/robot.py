@@ -216,6 +216,27 @@ def enviar(cfg: Config, opening: int, rows: list[dict[str, Any]], http: httpx.Cl
 
 
 PROVISIONAL = "bff-account-statement-latest/v1/provisional"
+GRABACION = Path(__file__).resolve().parent / "grabacion.jsonl"
+
+
+def huella(cuenta_id: str, r: dict[str, Any]) -> str:
+    """La misma huella que usa Oportunicars para no repetir un movimiento de cartola."""
+    return "|".join(["CARTOLA", cuenta_id, r["date"], r["direction"], str(r["amount"]), str(r["balance"]), r["doc"] or ""])
+
+
+def conocidos(cfg: Config, http: httpx.Client) -> set[str]:
+    """Huellas de los movimientos BICE que Oportunicars ya tiene."""
+    r = http.post(cfg.url, headers={"x-oc-robot": cfg.robot, "Content-Type": "application/json"},
+                  content=json.dumps({"op": "conocidos", "accountId": cfg.cuenta_id}))
+    if r.status_code == 401:
+        raise RobotError("Oportunicars rechazó la clave del robot (OC_ROBOT_SECRET)")
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    if r.status_code >= 400 or not data.get("ok"):
+        raise RobotError(f"Oportunicars no respondió qué movimientos ya tiene: {str(data.get('error') or r.status_code)[:200]}")
+    return set(data["data"]["huellas"])
 
 
 def pausa(page) -> None:
@@ -224,62 +245,33 @@ def pausa(page) -> None:
     page.wait_for_timeout(random.uniform(float(lo), float(hi or lo)) * 1000)
 
 
+def _forma(v: Any, d: int = 0) -> Any:
+    """Forma de un JSON (claves y tipos, sin valores) para diagnosticar sin exponer montos."""
+    if d > 4:
+        return "…"
+    if isinstance(v, list):
+        return [f"[{len(v)}]", _forma(v[0], d + 1) if v else None]
+    if isinstance(v, dict):
+        return {k: _forma(x, d + 1) for k, x in list(v.items())[:30]}
+    return type(v).__name__
+
+
 def _cartola_de(resp) -> dict[str, Any]:
     """JSON de una respuesta de la cartola provisoria que cargó la propia página."""
     if resp.status != 200:
         raise RobotError(f"BICE respondió {resp.status} al mostrar la cartola")
-    j = resp.json()
-    if not isinstance(j, dict) or "operations" not in j:
-        raise RobotError("BICE no entregó la cartola en el formato esperado")
+    try:
+        j = resp.json()
+    except Exception:  # noqa: BLE001
+        raise RobotError("BICE respondió la cartola en un formato que no es JSON") from None
+    if not isinstance(j, dict) or not isinstance(j.get("operations"), list):
+        raise RobotError("BICE respondió sin lista de movimientos; forma: " + json.dumps(_forma(j))[:300])
     return j
 
 
 def _espera_cartola(page):
     """Prepara la espera de la próxima carga de la cartola que haga la página."""
     return page.expect_response(lambda r: PROVISIONAL in r.url and r.request.method == "POST", timeout=60000)
-
-
-def navegar_cartola(page, cfg: Config) -> dict[str, Any]:
-    """Navega como una persona: Resumen → «Cartola provisoria» → 40 filas → «Siguiente»…, con pausas de 5-10 s.
-
-    No hace consultas propias al banco: lee lo que la página carga al mostrar cada página de la cartola.
-    """
-    pausa(page)
-    boton = page.get_by_role("button", name=re.compile(r"Cartola provisoria", re.I))
-    with _espera_cartola(page) as r:
-        if boton.count() and boton.first.is_visible():
-            boton.first.click()
-        else:
-            page.goto(PORTAL + "cartola/cta-mn/consultar", wait_until="domcontentloaded")
-    primera = _cartola_de(r.value)
-    cuerpo = r.value.request.post_data_json or {}
-    if re.sub(r"\D", "", str(cuerpo.get("accountId", ""))) != re.sub(r"\D", "", cfg.cuenta_bice):
-        guardar_captura(page, cfg)
-        raise RobotError("La cartola que abrió BICE no es de la cuenta " + cfg.cuenta_bice)
-    log.info("cartola abierta (%s movimientos en total)", (primera.get("pagination") or {}).get("totalItems", "?"))
-    pag = primera.get("pagination") or {}
-    paginas = [primera]
-    if int(pag.get("totalPages") or 1) > 1:
-        # Subir «Filas por página» al máximo (40) para recorrer menos páginas.
-        pausa(page)
-        page.locator("div.single-container").last.click()
-        opcion = page.locator("span.label.header-ellipsis", has_text=re.compile(r"^\s*40\s*$")).last
-        opcion.wait_for(state="visible", timeout=10000)
-        with _espera_cartola(page) as r:
-            opcion.evaluate("el => (el.closest('li,[role=option]') || el).click()")
-        paginas = [_cartola_de(r.value)]
-        total = int((paginas[0].get("pagination") or {}).get("totalPages") or 1)
-        for n in range(2, total + 1):
-            pausa(page)
-            with _espera_cartola(page) as r:
-                page.get_by_text(re.compile(r"^\s*Siguiente\s*$")).first.click()
-            paginas.append(_cartola_de(r.value))
-            log.info("página %s de %s", n, total)
-    cab, pie = paginas[0].get("dataHeader") or {}, paginas[0].get("dataFooter") or {}
-    ops = [o for p in paginas for o in (p.get("operations") or [])]
-    pausa(page)
-    return {"opening": pie.get("openingBalance"), "contable": cab.get("ledgerBalanceAmount"),
-            "desde": cab.get("dateFrom"), "hasta": cab.get("dateTo"), "ops": ops}
 
 
 def guardar_captura(page, cfg: Config) -> None:
@@ -292,67 +284,118 @@ def guardar_captura(page, cfg: Config) -> None:
         pass
 
 
-def leer_bice(cfg: Config) -> dict[str, Any]:
-    """Entra a BICE en Chromium y trae la cartola provisoria completa desde la API del portal."""
-    from playwright.sync_api import sync_playwright
+def entrar(page, cfg: Config) -> None:
+    """Abre el portal y, si la sesión guardada no sirve, entra con RUT y clave (espera BICE Pass si lo pide)."""
+    page.goto(PORTAL, wait_until="domcontentloaded", timeout=60000)
 
+    def sesion_lista() -> bool:
+        try:
+            return "banking.bice.cl" in page.url and bool(page.evaluate("() => sessionStorage.getItem('csrf')"))
+        except Exception:  # noqa: BLE001 — la página está navegando
+            return False
+
+    def en_login() -> bool:
+        try:
+            return "login.bice.cl" in page.url and page.locator("#username").is_visible()
+        except Exception:  # noqa: BLE001
+            return False
+
+    limite = time.time() + 90
+    while time.time() < limite and not (sesion_lista() or en_login()):
+        page.wait_for_timeout(1000)
+    if not sesion_lista():
+        if not en_login():
+            guardar_captura(page, cfg)
+            raise RobotError("BICE no mostró ni el portal ni el formulario de ingreso en 90 segundos.")
+        pausa(page)
+        page.locator("#username").click()
+        page.locator("#username").press_sequentially(rut_con_guion(cfg.rut), delay=70)
+        page.locator("#password").click()
+        page.locator("#password").press_sequentially(cfg.clave, delay=70)
+        page.wait_for_timeout(500)
+        page.locator("#kc-login").click()
+        avisado, limite = False, time.time() + 300
+        while not sesion_lista() and time.time() < limite:
+            page.wait_for_timeout(2000)
+            try:
+                texto = page.inner_text("body", timeout=5000)
+            except Exception:  # noqa: BLE001
+                texto = ""
+            if CLAVE_MALA.search(texto):
+                guardar_captura(page, cfg)
+                raise RobotError("BICE rechazó el RUT o la clave Internet. Revisa las claves del robot.")
+            if not avisado and APROBAR.search(texto):
+                avisar(cfg, "Robot BICE: aprueba el ingreso en BICE Pass. Espero 5 minutos.")
+                avisado = True
+        if not sesion_lista():
+            guardar_captura(page, cfg)
+            raise RobotError("No pude entrar a BICE en 5 minutos (¿falta aprobar en BICE Pass?).")
+    log.info("sesión BICE lista")
+
+
+def navegar_cartola(page, cfg: Config, conocidas: set[str]) -> dict[str, Any]:
+    """Como una persona: «Cartola provisoria» y luego «Siguiente» (pausas de 5-10 s) hasta encontrar un movimiento
+    que Oportunicars ya tiene, o hasta la última página. Lee lo que la propia página carga; no hace consultas propias."""
+    pausa(page)
+    boton = page.get_by_role("button", name=re.compile(r"Cartola provisoria", re.I))
+    with _espera_cartola(page) as r:
+        if boton.count() and boton.first.is_visible():
+            boton.first.click()
+        else:
+            page.goto(PORTAL + "cartola/cta-mn/consultar", wait_until="domcontentloaded")
+    paginas = [_cartola_de(r.value)]
+    cuerpo = r.value.request.post_data_json or {}
+    if re.sub(r"\D", "", str(cuerpo.get("accountId", ""))) != re.sub(r"\D", "", cfg.cuenta_bice):
+        guardar_captura(page, cfg)
+        raise RobotError("La cartola que abrió BICE no es de la cuenta " + cfg.cuenta_bice)
+    pag = paginas[0].get("pagination") or {}
+    total = int(pag.get("totalPages") or 1)
+    log.info("cartola abierta: %s movimientos en %s páginas", pag.get("totalItems", "?"), total)
+
+    def ya_cargada(p: dict[str, Any]) -> bool:
+        try:
+            _, rows = filas({"opening": None, "ops": p.get("operations") or []})
+        except RobotError:
+            return False
+        return any(huella(cfg.cuenta_id, x) in conocidas for x in rows)
+
+    n = 1
+    while n < total and not ya_cargada(paginas[-1]):
+        pausa(page)
+        with _espera_cartola(page) as r:
+            page.get_by_text(re.compile(r"^\s*Siguiente\s*$")).first.click()
+        paginas.append(_cartola_de(r.value))
+        n += 1
+        log.info("página %s de %s", n, total)
+    if ya_cargada(paginas[-1]):
+        log.info("encontré movimientos ya cargados en la página %s: no sigo", n)
+    cab, pie = paginas[0].get("dataHeader") or {}, paginas[0].get("dataFooter") or {}
+    pausa(page)
+    return {"opening": pie.get("openingBalance"), "contable": cab.get("ledgerBalanceAmount"),
+            "ops": [o for p in paginas for o in (p.get("operations") or [])], "paginas": n, "total_paginas": total}
+
+
+def _navegador(pw, cfg: Config):
+    """Chromium visible con la sesión guardada de BICE (si hay)."""
     cfg.datos.mkdir(parents=True, exist_ok=True)
     sesion = cfg.datos / "sesion.json"
+    nav = pw.chromium.launch(headless=os.environ.get("ROBOT_VISIBLE") != "1",
+                             args=["--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage"])
+    ctx = nav.new_context(storage_state=str(sesion) if sesion.exists() else None, locale="es-CL",
+                          timezone_id="America/Santiago", viewport={"width": 1280, "height": 860})
+    return nav, ctx, sesion
+
+
+def leer_bice(cfg: Config, conocidas: set[str]) -> dict[str, Any]:
+    """Entra a BICE y lee la cartola hasta llegar a lo que Oportunicars ya tiene."""
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as pw:
-        nav = pw.chromium.launch(headless=os.environ.get("ROBOT_VISIBLE") != "1",
-                                 args=["--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage"])
-        ctx = nav.new_context(storage_state=str(sesion) if sesion.exists() else None, locale="es-CL",
-                              timezone_id="America/Santiago", viewport={"width": 1280, "height": 860})
-        page = ctx.new_page()
+        nav, ctx, sesion = _navegador(pw, cfg)
         try:
-            page.goto(PORTAL, wait_until="domcontentloaded", timeout=60000)
-
-            def sesion_lista() -> bool:
-                """Dentro del portal y con la sesión entregada por BICE (csrf en sessionStorage)."""
-                try:
-                    return "banking.bice.cl" in page.url and bool(page.evaluate("() => sessionStorage.getItem('csrf')"))
-                except Exception:  # noqa: BLE001 — la página está navegando
-                    return False
-
-            def en_login() -> bool:
-                """El formulario de ingreso de BICE está a la vista."""
-                try:
-                    return "login.bice.cl" in page.url and page.locator("#username").is_visible()
-                except Exception:  # noqa: BLE001
-                    return False
-
-            limite = time.time() + 90  # el portal decide solo: sesión guardada válida → adentro; si no → login
-            while time.time() < limite and not (sesion_lista() or en_login()):
-                page.wait_for_timeout(1000)
-            if not sesion_lista():
-                if not en_login():
-                    guardar_captura(page, cfg)
-                    raise RobotError("BICE no mostró ni el portal ni el formulario de ingreso en 90 segundos.")
-                pausa(page)
-                page.locator("#username").click()
-                page.locator("#username").press_sequentially(rut_con_guion(cfg.rut), delay=70)
-                page.locator("#password").click()
-                page.locator("#password").press_sequentially(cfg.clave, delay=70)
-                page.wait_for_timeout(500)
-                page.locator("#kc-login").click()
-                avisado, limite = False, time.time() + 300
-                while not sesion_lista() and time.time() < limite:
-                    page.wait_for_timeout(2000)
-                    try:
-                        texto = page.inner_text("body", timeout=5000)
-                    except Exception:  # noqa: BLE001
-                        texto = ""
-                    if CLAVE_MALA.search(texto):
-                        guardar_captura(page, cfg)
-                        raise RobotError("BICE rechazó el RUT o la clave Internet. Revisa las claves del robot.")
-                    if not avisado and APROBAR.search(texto):
-                        avisar(cfg, "Robot BICE: aprueba el ingreso en BICE Pass. Espero 5 minutos.")
-                        avisado = True
-                if not sesion_lista():
-                    guardar_captura(page, cfg)
-                    raise RobotError("No pude entrar a BICE en 5 minutos (¿falta aprobar en BICE Pass?).")
-            log.info("sesión BICE lista")
-            datos = navegar_cartola(page, cfg)
+            page = ctx.new_page()
+            entrar(page, cfg)
+            datos = navegar_cartola(page, cfg, conocidas)
             ctx.storage_state(path=str(sesion))  # BICE recuerda el equipo: menos aprobaciones la próxima vez
             os.chmod(sesion, 0o600)
         finally:
@@ -360,25 +403,107 @@ def leer_bice(cfg: Config) -> dict[str, Any]:
     return datos
 
 
+def recortar(cfg: Config, opening: int, rows: list[dict[str, Any]], conocidas: set[str]) -> tuple[int, list[dict[str, Any]]]:
+    """Deja solo lo posterior al último movimiento que Oportunicars ya tiene, con el saldo de ese movimiento como partida."""
+    ultimo = max((i for i, r in enumerate(rows) if huella(cfg.cuenta_id, r) in conocidas), default=None)
+    if ultimo is None:
+        return opening, rows
+    return rows[ultimo]["balance"], rows[ultimo + 1:]
+
+
 # ------------------------------------------------------------------ una pasada
 def pasada(cfg: Config, prueba: bool = False, leer=leer_bice, http: httpx.Client | None = None) -> dict[str, Any]:
-    """Lee BICE, compara y envía. Devuelve un resumen sin montos."""
-    datos = leer(cfg)
-    opening, rows = filas(datos)
-    contable = entero(datos["contable"]) if datos.get("contable") is not None else None
-    comparar(opening, rows, contable)
-    res: dict[str, Any] = {"movimientos": len(rows), "desde": rows[0]["date"] if rows else None,
-                           "hasta": rows[-1]["date"] if rows else None, "cuadra": True}
-    if prueba:
-        res["enviado"] = False
-        return res
+    """Pregunta qué ya hay, lee BICE hasta ahí, compara y envía solo lo nuevo. Devuelve un resumen sin montos."""
     cliente = http or httpx.Client(timeout=120)
     try:
-        res.update(enviar(cfg, opening, rows, cliente), enviado=True)
+        conocidas = conocidos(cfg, cliente)
+        datos = leer(cfg, conocidas)
+        opening, rows = filas(datos)
+        contable = entero(datos["contable"]) if datos.get("contable") is not None else None
+        comparar(opening, rows, contable)
+        partida, nuevas = recortar(cfg, opening, rows, conocidas)
+        res: dict[str, Any] = {"leidos": len(rows), "nuevos": len(nuevas), "ya_estaban_en_oportunicars": len(rows) - len(nuevas),
+                               "hasta": rows[-1]["date"] if rows else None, "cuadra": True, "enviado": False}
+        if nuevas and not prueba:
+            r = enviar(cfg, partida, nuevas, cliente)
+            res.update(nuevos=r["nuevos"], repetidos=r["repetidos"], enviado=True)
+        return res
     finally:
         if http is None:
             cliente.close()
-    return res
+
+
+# ------------------------------------------------------------------ grabar lo que hace una persona
+CLIC_JS = r"""(() => { if (window.__ocGrab) return; window.__ocGrab = 1;
+  const ruta = el => { const p = []; while (el && el.nodeType === 1 && p.length < 6) { let s = el.tagName.toLowerCase();
+      if (el.id) { p.unshift(s + '#' + el.id); break; } const c = [...el.classList].slice(0, 2).join('.'); if (c) s += '.' + c;
+      p.unshift(s); el = el.parentElement; } return p.join(' > '); };
+  const tapar = t => String(t || '').replace(/\d[\d.]{3,}/g, '#').replace(/\s+/g, ' ').trim().slice(0, 80);
+  document.addEventListener('click', e => {
+    const el = e.target.closest('button,a,[role=button],[role=option],[role=tab],[role=menuitem],li,label,input,select') || e.target;
+    console.log('OCGRAB ' + JSON.stringify({tipo: 'clic', pagina: location.pathname, etiqueta: el.tagName.toLowerCase(),
+      texto: tapar(el.innerText || el.value), aria: el.getAttribute('aria-label'), rol: el.getAttribute('role'),
+      id: el.id || null, selector: ruta(el)}));
+  }, true);
+})();"""
+
+
+def grabar(cfg: Config) -> None:
+    """Entra a BICE y deja la ventana abierta: anota cada clic (dónde y en qué) y la forma de cada respuesta del banco
+    en grabacion.jsonl, sin montos ni claves. Termina al cerrar la ventana."""
+    from playwright.sync_api import sync_playwright
+
+    def anotar(d: dict[str, Any]) -> None:
+        d["hora"] = datetime.now(TZ).strftime("%H:%M:%S")
+        with GRABACION.open("a") as f:
+            f.write(json.dumps(d, ensure_ascii=False) + "\n")
+        print("·", d.get("tipo"), d.get("texto") or d.get("ruta") or "", flush=True)
+
+    def en_consola(msg) -> None:
+        if msg.text.startswith("OCGRAB "):
+            try:
+                anotar(json.loads(msg.text[7:]))
+            except ValueError:
+                pass
+
+    def en_respuesta(resp) -> None:
+        if "gw.bice.cl" not in resp.url:
+            return
+        try:
+            j = resp.json()
+        except Exception:  # noqa: BLE001
+            return
+        cuerpo = resp.request.post_data_json if resp.request.method == "POST" else None
+        visible = {"page", "limit", "balanceDirection", "pageUrl"}
+        envio = {k: (v if k in visible else type(v).__name__) for k, v in cuerpo.items()} if isinstance(cuerpo, dict) else None
+        anotar({"tipo": "api", "metodo": resp.request.method, "ruta": re.sub(r"\d{4,}", "#", resp.url.split("?")[0]),
+                "status": resp.status, "envio": envio, "forma": _forma(j),
+                "paginacion": j.get("pagination") if isinstance(j, dict) else None})
+
+    def vigilar(p) -> None:
+        p.on("console", en_consola)
+        p.on("response", en_respuesta)
+
+    with sync_playwright() as pw:
+        nav, ctx, sesion = _navegador(pw, cfg)
+        try:
+            ctx.add_init_script(CLIC_JS)
+            ctx.on("page", vigilar)
+            page = ctx.new_page()
+            entrar(page, cfg)
+            ctx.storage_state(path=str(sesion))
+            print(f"\nGrabando en {GRABACION}\nNavega en la ventana de Chromium como lo harías tú. Cuando termines, ciérrala.\n", flush=True)
+            while ctx.pages:
+                try:
+                    ctx.pages[0].wait_for_timeout(1000)
+                except Exception:  # noqa: BLE001 — la ventana se cerró
+                    break
+        finally:
+            try:
+                nav.close()
+            except Exception:  # noqa: BLE001
+                pass
+    print("Grabación terminada:", GRABACION)
 
 
 def proxima(horas: tuple[tuple[int, int], ...], ahora: datetime) -> datetime:
@@ -421,10 +546,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Robot BICE → Oportunicars")
     ap.add_argument("--ahora", action="store_true", help="una pasada ahora y termina")
     ap.add_argument("--prueba", action="store_true", help="leer y comparar sin enviar")
+    ap.add_argument("--grabar", action="store_true", help="entrar a BICE y anotar lo que haces con el mouse")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         cfg = config()
+        if a.grabar:
+            grabar(cfg)
+            return 0
         if a.ahora:
             print(json.dumps(pasada(cfg, prueba=a.prueba), ensure_ascii=False, indent=2))
             return 0
