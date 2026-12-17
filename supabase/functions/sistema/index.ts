@@ -201,6 +201,15 @@ Deno.serve(async (req) => {
       const clave = await secreto('robot');
       if (!clave || robot !== clave) return new Response('no autorizado', { status: 401, headers: h });
       const p = await req.json();
+      if (p.op === 'conocidos') {
+        // Huellas de los movimientos de cartola ya importados en la cuenta (para que el robot sepa dónde parar).
+        const acc = String(p.accountId || '');
+        const huellas = await correr(b => b.funciones.ocTable_('OC_FINANZAS_ID', 'MOVIMIENTOS_BANCARIOS').rows
+          .filter((x: any) => String(x.cuenta_id) === acc && b.funciones.ocProd_(x) && /^CARTOLA\|/.test(String(x.hash_origen || '')))
+          .map((x: any) => String(x.hash_origen)), true, 'robot:conocidos');
+        await bitacora('robot:conocidos', Date.now() - t0, true, null);
+        return Response.json({ ok: true, data: { huellas } }, { headers: h });
+      }
       if (p.op !== 'cartola') throw new Error('Operación inválida.');
       const pedido = { accountId: String(p.accountId || ''), requestId: String(p.requestId || ''), format: String(p.format || ''), opening: p.opening, offset: Number(p.offset || 0), rows: p.rows };
       const actor = { id: 'ROBOT-CARTOLAS', name: 'Alex', email: 'robot@oportunicars.cl', manage: true, roles: ['ROBOT'] };
