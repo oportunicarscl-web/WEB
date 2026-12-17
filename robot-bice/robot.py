@@ -22,6 +22,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import re
 import sys
 import time
@@ -144,8 +145,11 @@ def entero(v: Any) -> int:
 
 
 def filas(cartola: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
-    """Saldo de partida y movimientos en orden cronológico, en el formato del importador de Oportunicars."""
-    opening = entero(cartola["opening"])
+    """Saldo de partida y movimientos en orden cronológico, en el formato del importador de Oportunicars.
+
+    El saldo de partida sale de la línea más antigua (saldo ∓ monto), igual que al pegar la cartola:
+    el «saldo inicial» que informa BICE es el del período y no siempre coincide con el inicio de la lista.
+    """
     out = []
     for o in reversed(cartola["ops"]):  # la API entrega de lo más nuevo a lo más antiguo
         debe, haber = entero(o.get("debitAmount")), entero(o.get("creditAmount"))
@@ -155,6 +159,14 @@ def filas(cartola: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
                     "amount": abs(haber or debe), "balance": entero(o["balance"]),
                     "description": re.sub(r"\s+", " ", str(o.get("description") or "")).strip()[:200] or "Movimiento BICE",
                     "doc": str(o.get("document") or "").strip()})
+    if out:
+        f = out[0]
+        opening = f["balance"] - f["amount"] if f["direction"] == "ENTRADA" else f["balance"] + f["amount"]
+    else:
+        opening = entero(cartola.get("opening"))
+    periodo = cartola.get("opening")
+    if out and periodo is not None and entero(periodo) != opening:
+        log.info("el saldo inicial del período de BICE no es el saldo antes de la primera línea leída; se usa el de la línea")
     return opening, out
 
 
@@ -163,7 +175,8 @@ def comparar(opening: int, rows: list[dict[str, Any]], contable: int | None) -> 
     prev = opening
     for i, r in enumerate(rows, 1):
         if r["balance"] - prev != (r["amount"] if r["direction"] == "ENTRADA" else -r["amount"]):
-            raise RobotError(f"La cartola de BICE no cuadra en la línea {i}: no se envía")
+            raise RobotError(f"La cartola de BICE no cuadra en la línea {i} de {len(rows)} ({r['date']}, "
+                             f"diferencia {r['balance'] - prev - (r['amount'] if r['direction'] == 'ENTRADA' else -r['amount'])}): no se envía")
         prev = r["balance"]
     if contable is not None and rows and prev != contable:
         raise RobotError("El último saldo de la cartola no es el saldo contable de BICE: no se envía")
@@ -200,32 +213,73 @@ def enviar(cfg: Config, opening: int, rows: list[dict[str, Any]], http: httpx.Cl
 
 
 # ------------------------------------------------------------------ navegador
-LEER_JS = """
-async (cuenta) => {
-  const espera = ms => new Promise(r => setTimeout(r, ms));
-  for (let i = 0; i < 40 && !sessionStorage.getItem('csrf'); i++) await espera(500);
-  const H = {'x-rut-cliente': sessionStorage.getItem('activeRut') || sessionStorage.getItem('clientRut') || '',
-             'x-bice-banking-csrf': sessionStorage.getItem('csrf') || '', 'Accept': 'application/json', 'Content-Type': 'application/json'};
-  if (!H['x-bice-banking-csrf']) return {error: 'La sesión de BICE no quedó lista (sin csrf).'};
-  const G = 'https://gw.bice.cl/portalbanking/';
-  const r0 = await fetch(G + 'bff-portal-hbe-x/v1/products', {credentials: 'include', headers: H});
-  if (!r0.ok) return {error: 'BICE no entregó las cuentas (HTTP ' + r0.status + ').'};
-  const P = await r0.json(), d = s => String(s || '').replace(/\\D/g, '');
-  const cc = ((P.productsEnterprise || {}).checkingAccount || []).find(c => d(c.accountNumber) === d(cuenta));
-  if (!cc) return {error: 'No encontré la cuenta ' + cuenta + ' en BICE.'};
-  let ops = [], cab = null, pie = null;
-  for (let page = 1; page <= 50; page++) {
-    const r = await fetch(G + 'bff-account-statement-latest/v1/provisional', {method: 'POST', credentials: 'include', headers: H,
-      body: JSON.stringify({accountId: d(cc.accountNumber), page, limit: 40})});
-    if (!r.ok) return {error: 'BICE no entregó la cartola (HTTP ' + r.status + ', página ' + page + ').'};
-    const j = await r.json();
-    if (page === 1) { cab = j.dataHeader || {}; pie = j.dataFooter || {}; }
-    ops = ops.concat(j.operations || []);
-    if (!j.pagination || page >= j.pagination.totalPages) break;
-  }
-  return {opening: pie.openingBalance, contable: cab.ledgerBalanceAmount, desde: cab.dateFrom, hasta: cab.dateTo, ops};
-}
-"""
+
+
+PROVISIONAL = "bff-account-statement-latest/v1/provisional"
+
+
+def pausa(page) -> None:
+    """Pausa de 5 a 10 segundos entre pasos, como una persona (ROBOT_PAUSA=min,max para cambiarla)."""
+    lo, _, hi = (os.environ.get("ROBOT_PAUSA") or "5,10").partition(",")
+    page.wait_for_timeout(random.uniform(float(lo), float(hi or lo)) * 1000)
+
+
+def _cartola_de(resp) -> dict[str, Any]:
+    """JSON de una respuesta de la cartola provisoria que cargó la propia página."""
+    if resp.status != 200:
+        raise RobotError(f"BICE respondió {resp.status} al mostrar la cartola")
+    j = resp.json()
+    if not isinstance(j, dict) or "operations" not in j:
+        raise RobotError("BICE no entregó la cartola en el formato esperado")
+    return j
+
+
+def _espera_cartola(page):
+    """Prepara la espera de la próxima carga de la cartola que haga la página."""
+    return page.expect_response(lambda r: PROVISIONAL in r.url and r.request.method == "POST", timeout=60000)
+
+
+def navegar_cartola(page, cfg: Config) -> dict[str, Any]:
+    """Navega como una persona: Resumen → «Cartola provisoria» → 40 filas → «Siguiente»…, con pausas de 5-10 s.
+
+    No hace consultas propias al banco: lee lo que la página carga al mostrar cada página de la cartola.
+    """
+    pausa(page)
+    boton = page.get_by_role("button", name=re.compile(r"Cartola provisoria", re.I))
+    with _espera_cartola(page) as r:
+        if boton.count() and boton.first.is_visible():
+            boton.first.click()
+        else:
+            page.goto(PORTAL + "cartola/cta-mn/consultar", wait_until="domcontentloaded")
+    primera = _cartola_de(r.value)
+    cuerpo = r.value.request.post_data_json or {}
+    if re.sub(r"\D", "", str(cuerpo.get("accountId", ""))) != re.sub(r"\D", "", cfg.cuenta_bice):
+        guardar_captura(page, cfg)
+        raise RobotError("La cartola que abrió BICE no es de la cuenta " + cfg.cuenta_bice)
+    log.info("cartola abierta (%s movimientos en total)", (primera.get("pagination") or {}).get("totalItems", "?"))
+    pag = primera.get("pagination") or {}
+    paginas = [primera]
+    if int(pag.get("totalPages") or 1) > 1:
+        # Subir «Filas por página» al máximo (40) para recorrer menos páginas.
+        pausa(page)
+        page.locator("div.single-container").last.click()
+        opcion = page.locator("span.label.header-ellipsis", has_text=re.compile(r"^\s*40\s*$")).last
+        opcion.wait_for(state="visible", timeout=10000)
+        with _espera_cartola(page) as r:
+            opcion.evaluate("el => (el.closest('li,[role=option]') || el).click()")
+        paginas = [_cartola_de(r.value)]
+        total = int((paginas[0].get("pagination") or {}).get("totalPages") or 1)
+        for n in range(2, total + 1):
+            pausa(page)
+            with _espera_cartola(page) as r:
+                page.get_by_text(re.compile(r"^\s*Siguiente\s*$")).first.click()
+            paginas.append(_cartola_de(r.value))
+            log.info("página %s de %s", n, total)
+    cab, pie = paginas[0].get("dataHeader") or {}, paginas[0].get("dataFooter") or {}
+    ops = [o for p in paginas for o in (p.get("operations") or [])]
+    pausa(page)
+    return {"opening": pie.get("openingBalance"), "contable": cab.get("ledgerBalanceAmount"),
+            "desde": cab.get("dateFrom"), "hasta": cab.get("dateTo"), "ops": ops}
 
 
 def guardar_captura(page, cfg: Config) -> None:
@@ -274,6 +328,7 @@ def leer_bice(cfg: Config) -> dict[str, Any]:
                 if not en_login():
                     guardar_captura(page, cfg)
                     raise RobotError("BICE no mostró ni el portal ni el formulario de ingreso en 90 segundos.")
+                pausa(page)
                 page.locator("#username").click()
                 page.locator("#username").press_sequentially(rut_con_guion(cfg.rut), delay=70)
                 page.locator("#password").click()
@@ -297,14 +352,11 @@ def leer_bice(cfg: Config) -> dict[str, Any]:
                     guardar_captura(page, cfg)
                     raise RobotError("No pude entrar a BICE en 5 minutos (¿falta aprobar en BICE Pass?).")
             log.info("sesión BICE lista")
-            page.wait_for_timeout(3000)
-            datos = page.evaluate(LEER_JS, cfg.cuenta_bice)
+            datos = navegar_cartola(page, cfg)
             ctx.storage_state(path=str(sesion))  # BICE recuerda el equipo: menos aprobaciones la próxima vez
             os.chmod(sesion, 0o600)
         finally:
             nav.close()
-    if not isinstance(datos, dict) or datos.get("error"):
-        raise RobotError((datos or {}).get("error") or "BICE no entregó datos.")
     return datos
 
 

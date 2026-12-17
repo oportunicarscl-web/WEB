@@ -115,3 +115,22 @@ def test_config_pide_secretos(monkeypatch, tmp_path):
     monkeypatch.setenv("OC_ROBOT_SECRET", "s" * 48)
     c = robot.config()
     assert c.clave == "abc" and c.horas == ((9, 20), (18, 20)) and c.cuenta_id == "CTA-BANCO-CHILE"
+
+
+def test_saldo_inicial_del_periodo_distinto_no_bloquea():
+    otra = dict(CARTOLA, opening=10_000_000)  # BICE informa el saldo inicial del período, no el de la primera línea
+    opening, rows = robot.filas(otra)
+    assert opening == 3_175_551
+    robot.comparar(opening, rows, 6_938_086)
+
+
+def test_pausa_entre_pasos(monkeypatch):
+    esperas = []
+
+    class P:
+        def wait_for_timeout(self, ms):
+            esperas.append(ms)
+
+    for _ in range(20):
+        robot.pausa(P())
+    assert all(5000 <= ms <= 10000 for ms in esperas)
