@@ -51,6 +51,9 @@ test('Cartolas (backend): acepta la cadena correcta y rechaza descuadres',()=>{
  assert.equal(g.ocCartolaValidate_({opening:r.opening,rows},'2026-10-27').length,6);
  assert.throws(()=>g.ocCartolaValidate_({opening:r.opening+1,rows},'2026-10-27'),/Descuadre en la línea 1/);
  assert.throws(()=>g.ocCartolaValidate_({rows},'2026-10-27'),/saldo inicial/);
+ const una=[{date:'2026-12-18',direction:'ENTRADA',amount:100,balance:100,description:'Abono fechado mañana',doc:'1'}];
+ assert.equal(g.ocCartolaValidate_({opening:0,rows:una},'2026-12-17').length,1); // próximo día hábil del banco
+ assert.throws(()=>g.ocCartolaValidate_({opening:0,rows:[{...una[0],date:'2026-12-22'}]},'2026-12-17'),/Fecha inválida/);
  assert.throws(()=>g.ocCartolaValidate_({opening:0,rows:[{...rows[0],date:'2027-01-01'}]},'2026-10-27'),/Fecha/);
  assert.equal(g.ocCartolaFingerprint_('A',rows[2]),C.fingerprint('A',r.rows[2]));
 });

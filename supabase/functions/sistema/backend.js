@@ -1956,6 +1956,8 @@ function ocCartolaFingerprint_(accountId,r){return ['CARTOLA',accountId,r.date,r
 // Validación pura (probada en tests): fechas, montos y que cada saldo = saldo anterior ± monto.
 function ocCartolaValidate_(p,today){
  if(!Array.isArray(p.rows)||!p.rows.length||p.rows.length>200)throw Error('Envía entre 1 y 200 movimientos por vez.');
+ // Los bancos fechan lo hecho después del cierre del día con el próximo día hábil (BICE: «Hasta el» mañana): se aceptan hasta 4 días adelante.
+ const tope=new Date(Date.parse(today+'T12:00:00Z')+4*864e5).toISOString().slice(0,10);
  const opening=Number(p.opening);if(!Number.isSafeInteger(opening))throw Error('Falta el saldo inicial de la cartola.');
  let prev=opening;
  return p.rows.map((r,i)=>{
@@ -1963,7 +1965,7 @@ function ocCartolaValidate_(p,today){
   if(!Number.isSafeInteger(amount)||amount<=0||amount>10000000000)throw Error('Monto inválido en la línea '+n+'.');
   if(!Number.isSafeInteger(balance))throw Error('Saldo inválido en la línea '+n+'.');
   if(['ENTRADA','SALIDA'].indexOf(r.direction)<0)throw Error('Falta cargo o abono en la línea '+n+'.');
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||isNaN(Date.parse(date))||date>today||date<'2024-01-01')throw Error('Fecha inválida en la línea '+n+': '+date);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||isNaN(Date.parse(date))||date>tope||date<'2024-01-01')throw Error('Fecha inválida en la línea '+n+': '+date);
   if(balance-prev!==(r.direction==='ENTRADA'?amount:-amount))throw Error('Descuadre en la línea '+n+': el saldo no calza con el monto.');
   prev=balance;
   const description=String(r.description||'').replace(/\s+/g,' ').trim().slice(0,200);if(!description)throw Error('Falta la descripción en la línea '+n+'.');
