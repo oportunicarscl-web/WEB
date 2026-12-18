@@ -1,7 +1,7 @@
 // Archivo NUEVO en Apps Script: «RespaldoSupabase.gs».
 // Desde el corte a Supabase, el sistema vive en Supabase y estas planillas son su RESPALDO:
 //  · respaldarDesdeSupabase(): copia todos los libros y hojas desde Supabase (2 veces al día: 3:00 y 15:00).
-//  · enviarCorreosSupabase(): envía por Gmail los correos que el sistema dejó en cola (cada hora).
+//  · enviarCorreosSupabase(): envía por Gmail los correos que el sistema dejó en cola (cada 15 minutos).
 // Requiere la propiedad OC_RESPALDO_SECRETO (la pega el administrador; está en Supabase › app.config 'respaldo')
 // y OC_MIGRADO_SUPABASE = 'SI'. Para activar: ejecutar activarRespaldoSupabase() una vez.
 const OC_SB_SISTEMA = 'https://lxyqosqgvkgjybgffdob.supabase.co/functions/v1/sistema';
@@ -45,7 +45,8 @@ function respaldarDesdeSupabase() {
 
 function enviarCorreosSupabase() {
   if (PropertiesService.getScriptProperties().getProperty('OC_MIGRADO_SUPABASE') !== 'SI') return { omitido: true };
-  const cola = ocSbPedir_({ op: 'correos' }).correos || [], resultados = [];
+  let remitente = ''; try { remitente = Session.getEffectiveUser().getEmail(); } catch (e) { }
+  const cola = ocSbPedir_({ op: 'correos', remitente: remitente }).correos || [], resultados = [];
   cola.forEach(function (c) {
     try { MailApp.sendEmail(c.mensaje); resultados.push({ id: c.id }); }
     catch (e) { resultados.push({ id: c.id, error: String(e.message || e).slice(0, 300) }); }
@@ -59,6 +60,8 @@ function activarRespaldoSupabase() {
   ['respaldarDesdeSupabase', 'enviarCorreosSupabase'].forEach(function (fn) { actuales.filter(function (t) { return t.getHandlerFunction() === fn; }).forEach(function (t) { ScriptApp.deleteTrigger(t); }); });
   ScriptApp.newTrigger('respaldarDesdeSupabase').timeBased().atHour(3).nearMinute(15).everyDays(1).inTimezone('America/Santiago').create();
   ScriptApp.newTrigger('respaldarDesdeSupabase').timeBased().atHour(15).nearMinute(15).everyDays(1).inTimezone('America/Santiago').create();
-  ScriptApp.newTrigger('enviarCorreosSupabase').timeBased().everyHours(1).create();
-  return { respaldo: '3:15 y 15:15', correos: 'cada hora' };
+  ScriptApp.newTrigger('enviarCorreosSupabase').timeBased().everyMinutes(15).create();
+  // Envía ya lo que haya en cola: sirve también para que Google pida el permiso de Gmail al activar.
+  const prueba = enviarCorreosSupabase();
+  return { respaldo: '3:15 y 15:15', correos: 'cada 15 minutos', cola: prueba, cuota: MailApp.getRemainingDailyQuota() };
 }

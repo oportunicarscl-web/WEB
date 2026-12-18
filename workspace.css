@@ -351,3 +351,4 @@ body.workspace-open{
 .tb-table .tb-barcell{width:18%;min-width:90px}.tb-barcell span{display:block;height:8px;border-radius:2px;margin-left:auto}.tb-barcell span.pos{background:#2c7a57;margin-left:0}.tb-barcell span.neg{background:#8f3a35}
 @media (max-width:1100px){.tb-heroes,.tb-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:600px){.tb-heroes,.tb-tiles{grid-template-columns:1fr}.tb-hero strong{font-size:28px}}
+#oc-workspace #oc-mail a.ml-btn{display:inline-flex;align-items:center;padding:10px 16px;border-radius:8px;text-decoration:none;border:1px solid #3b2f21;background:#3b2f21;color:#fff9ed;min-height:40px}

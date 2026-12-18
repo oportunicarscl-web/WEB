@@ -4,6 +4,8 @@
 // Envío: un disparador cada hora (enviarCorreosProgramados) revisa si es el día y la hora configurados y si ya salió.
 // Canales: GMAIL (MailApp, cuenta Google dueña del script) o LARK (API de Lark Mail con la cuenta Lark que Alex conecte).
 // Onboarding desde la web: «Autorizar Gmail» usa el enlace de autorización del script; Lark usa OAuth y vuelve a doGet.
+// En Supabase (desde dic-2026) MailApp deja el correo en cola (app.correos_salida) y lo envía Apps Script con Gmail
+// (RespaldoSupabase.gs › enviarCorreosSupabase). El historial muestra «En cola» hasta que Apps Script informa el resultado.
 const OC_MAIL_CONFIG='OC_MAIL_CONFIG',OC_MAIL_LAST='OC_MAIL_LAST',OC_MAIL_LOG='OC_MAIL_LOG',OC_MAIL_HANDLER='enviarCorreosProgramados';
 const OC_MAIL_TZ='America/Santiago',OC_LARK='OC_LARK_MAIL',OC_LARK_SCOPE='mail:user_mailbox.message:send offline_access';
 
@@ -18,6 +20,8 @@ function ocMailExtra_(p,actor){
  if(p.action==='mailLarkStart')return ocLarkStart_(actor,p);
  if(p.action==='mailLarkDisconnect'){const l=ocLarkGet_();osAudit_(actor,'CORREOS_LARK_DESCONECTAR','PROPIEDADES',OC_LARK,{cuenta:l.account||''});['access','accessExp','refresh','refreshExp','account','connectedAt','refreshedAt'].forEach(k=>delete l[k]);ocLarkPut_(l);return ocMailState_(actor);}
 }
+// ¿Corre en Supabase? (la URL del servicio es la función «sistema» de Supabase).
+function ocMailEnSupabase_(){try{return /\.supabase\.co\//.test(String(ScriptApp.getService().getUrl()||''));}catch(e){return false;}}
 function ocMailProps_(){return PropertiesService.getScriptProperties();}
 function ocMailJson_(key,fallback){try{const v=ocMailProps_().getProperty(key);return v?JSON.parse(v):fallback;}catch(e){return fallback;}}
 // Configuración guardada (si algo quedó inválido, vuelve a los valores por defecto sin activar envíos).
@@ -76,6 +80,10 @@ function ocMailDeliver_(cfg,to,kind,by){
   const mail=OCCorreoCore.build(D,ocToday_(),cfg);entry.subject=mail.subject;
   const subject=(kind==='PRUEBA'?'[Prueba] ':'')+mail.subject;entry.channel=cfg.channel||'GMAIL';
   if(entry.channel==='LARK')ocLarkSend_(to,subject,mail.html,mail.text);
+  else if(ocMailEnSupabase_()){
+   // ocLog une la fila de la cola con esta línea del historial (Supabase la quita antes de entregarla a Apps Script).
+   MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars',ocLog:entry.at});entry.state='EN_COLA';
+  }
   else MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars'});
   entry.ok=true;
  }catch(e){entry.error=String(e&&e.message||e);if(/script\.send_mail|permiso para llamar a MailApp|permission to call MailApp/i.test(entry.error))entry.error='Falta autorizar Gmail: en Correos › Canal de envío pulsa «Autorizar Gmail» con la cuenta dueña del sistema.';}
@@ -113,11 +121,23 @@ function probarCorreoSemanal(){
 function ocMailRedirect_(){try{return String(ScriptApp.getService().getUrl()||'').replace(/\/dev$/,'/exec');}catch(e){return '';}}
 // Estado de cada canal para la pantalla de Correos. Nunca devuelve el App Secret ni los tokens.
 function ocMailChannels_(){
+ if(ocMailEnSupabase_())return {gmail:ocMailGmailCola_(),lark:ocMailLarkInfo_()};
  const gmail={authorized:null,url:''};
  try{const info=ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL);gmail.authorized=info.getAuthorizationStatus()===ScriptApp.AuthorizationStatus.NOT_REQUIRED;if(!gmail.authorized)gmail.url=String(info.getAuthorizationUrl()||'');}catch(e){gmail.error=String(e.message||e);}
  try{gmail.sender=Session.getEffectiveUser().getEmail();}catch(e){}
+ return {gmail:gmail,lark:ocMailLarkInfo_()};
+}
+// Gmail en Supabase: Apps Script consulta la cola cada hora (OC_MAIL_GMAIL_POLL) y devuelve el resultado de cada envío.
+// Se da por operativo si consultó hace menos de 3 horas y el último envío por Gmail no falló.
+function ocMailGmailCola_(){
+ const p=ocMailProps_(),poll=p.getProperty('OC_MAIL_GMAIL_POLL')||'',ago=poll?Date.now()-Date.parse(poll):Infinity;
+ const last=ocMailJson_(OC_MAIL_LOG,[]).filter(e=>(e.channel||'GMAIL')==='GMAIL'&&e.state!=='EN_COLA')[0]||null;
+ const failed=last&&!last.ok?last.error:'';
+ return {queue:true,lastPoll:poll,polling:ago<3*3600000,authorized:ago<3*3600000&&!failed,lastError:failed,sender:p.getProperty('OC_MAIL_GMAIL_SENDER')||'oportunicars.cl@gmail.com',editorUrl:'https://script.google.com/home/projects/1N7q4OmrozZ_tjjVJQ6wB_5V1AaUSSHmBdpfIZqA0gp26p35uLPeyk3gG/edit'};
+}
+function ocMailLarkInfo_(){
  const l=ocLarkGet_();
- return {gmail:gmail,lark:{appId:l.appId||'',hasSecret:!!l.secret,secretEnd:l.secret?String(l.secret).slice(-4):'',domain:l.domain||'larksuite',connected:!!l.refresh,account:l.account||'',connectedAt:l.connectedAt||'',refreshExp:l.refreshExp||null,redirectUri:ocMailRedirect_(),scope:OC_LARK_SCOPE}};
+ return {appId:l.appId||'',hasSecret:!!l.secret,secretEnd:l.secret?String(l.secret).slice(-4):'',domain:l.domain||'larksuite',connected:!!l.refresh,account:l.account||'',connectedAt:l.connectedAt||'',refreshExp:l.refreshExp||null,redirectUri:ocMailRedirect_(),scope:OC_LARK_SCOPE,last:l.last||null};
 }
 function ocLarkGet_(){return ocMailJson_(OC_LARK,{});}
 function ocLarkPut_(x){ocMailProps_().setProperty(OC_LARK,JSON.stringify(x));}
@@ -137,7 +157,7 @@ function ocLarkSave_(p,actor){
 // La URL de retorno es la del web app que usa la web (la envía el navegador); debe estar registrada tal cual en la app de Lark.
 function ocLarkStart_(actor,p){
  const l=ocLarkGet_();if(!l.appId||!l.secret)throw Error('Primero guarda el App ID y el App Secret de Lark.');
- const sent=String(p&&p.redirect||''),redirect=/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(sent)?sent:ocMailRedirect_();if(!redirect)throw Error('No pude obtener la URL del web app para el retorno de Lark.');
+ const sent=String(p&&p.redirect||''),redirect=/^https:\/\/(script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec|[a-z0-9]+\.supabase\.co\/functions\/v1\/sistema)$/.test(sent)?sent:ocMailRedirect_();if(!redirect)throw Error('No pude obtener la URL del web app para el retorno de Lark.');
  l.state=Utilities.getUuid();l.stateExp=Date.now()+15*60000;l.redirect=redirect;l.stateBy=actor.id;ocLarkPut_(l);
  const q={client_id:l.appId,redirect_uri:redirect,scope:OC_LARK_SCOPE,state:l.state};
  return {url:ocLarkHosts_(l.domain).auth+'/open-apis/authen/v1/authorize?'+Object.keys(q).map(k=>k+'='+encodeURIComponent(q[k])).join('&')};
@@ -168,6 +188,8 @@ function ocMailCallback_(e){
  }catch(err){ocLarkPut_(l);return ocMailPage_('No se pudo conectar Lark',String(err.message||err),false);}
 }
 function ocMailPage_(title,text,ok){
+ // Queda guardado para mostrarlo en Correos (en Supabase el retorno redirige a la web en vez de mostrar esta página).
+ try{const l=ocLarkGet_();l.last={ok:!!ok,title:String(title),text:String(text).slice(0,400),at:new Date().toISOString()};ocLarkPut_(l);}catch(e){}
  const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  return HtmlService.createHtmlOutput('<div style="font:15px/1.6 -apple-system,Segoe UI,sans-serif;background:#f6efe3;color:#3b2f21;min-height:100vh;padding:48px 20px;box-sizing:border-box"><div style="max-width:460px;margin:auto;background:#fffdf8;border:1px solid #e3d6bf;border-radius:14px;padding:28px"><div style="font:700 24px/1 sans-serif;letter-spacing:-1px">oportuni<span style="color:#8c6d3f">cars</span></div><h2 style="margin:22px 0 8px;color:'+(ok?'#1c7a47':'#a23e38')+'">'+esc(title)+'</h2><p>'+esc(text)+'</p></div></div>').setTitle('Oportunicars · Correos');
 }

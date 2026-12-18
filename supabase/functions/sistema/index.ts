@@ -124,6 +124,9 @@ async function guardar(tx: any, capa: any) {
   for (const m of c.correos) await tx`insert into app.correos_salida (mensaje) values (${tx.json(m)})`;
   return c;
 }
+// El error de permisos de Gmail traducido a un paso claro.
+const ocErrorGmail = (e: string) => /script\.send_mail|permiso para llamar a MailApp|permission to call MailApp|authorization is required/i.test(e)
+  ? 'Falta autorizar Gmail en Apps Script: con oportunicars.cl@gmail.com ejecuta activarRespaldoSupabase y acepta los permisos.' : e.slice(0, 300);
 const hayCambios = (capa: any) => { const c = cambios(capa); return c.hojas.length || c.props.length || c.borrar.length || c.correos.length; };
 
 // Lecturas sin candado; si dejaron cambios (p. ej. registro de sesión) o es escritura, se repite dentro del candado.
@@ -222,11 +225,26 @@ Deno.serve(async (req) => {
       const pedido = await req.json().catch(() => ({}));
       // Correos en cola: los envía Apps Script con MailApp (cuenta de Google de Oportunicars).
       if (pedido.op === 'correos') {
+        // Marca de vida: Correos muestra Gmail operativo si Apps Script consultó hace poco.
+        await sql`insert into app.propiedades (clave, valor) values ('OC_MAIL_GMAIL_POLL', ${new Date().toISOString()}) on conflict (clave) do update set valor = excluded.valor, modificada_en = now()`;
+        if (pedido.remitente) await sql`insert into app.propiedades (clave, valor) values ('OC_MAIL_GMAIL_SENDER', ${String(pedido.remitente).slice(0, 120)}) on conflict (clave) do update set valor = excluded.valor, modificada_en = now()`;
         const pendientes = await sql`select id, mensaje from app.correos_salida where enviado_en is null and creado_en > now() - interval '3 days' order by id limit 50`;
-        return Response.json({ ok: true, correos: pendientes });
+        return Response.json({ ok: true, correos: pendientes.map((c: any) => { const m = { ...c.mensaje }; delete m.ocLog; return { id: c.id, mensaje: m }; }) });
       }
       if (pedido.op === 'correosEnviados') {
-        for (const x of pedido.resultados || []) await sql`update app.correos_salida set enviado_en = case when ${!x.error} then now() else enviado_en end, error = ${x.error || null} where id = ${x.id}`;
+        const fin: Record<string, { ok: boolean; error: string }> = {};
+        for (const x of pedido.resultados || []) {
+          const r = await sql`update app.correos_salida set enviado_en = case when ${!x.error} then now() else enviado_en end, error = ${x.error || null} where id = ${x.id} returning mensaje->>'ocLog' as log`;
+          if (r[0] && r[0].log) fin[r[0].log] = { ok: !x.error, error: String(x.error || '') };
+        }
+        // Cierra en el historial de Correos las líneas que estaban «En cola».
+        if (Object.keys(fin).length) await sql.begin(async (tx: any) => {
+          const p = await tx`select valor from app.propiedades where clave = 'OC_MAIL_LOG' for update`;
+          let log: any[] = []; try { log = JSON.parse(p[0]?.valor || '[]'); } catch (_) { log = []; }
+          let cambio = false;
+          for (const e of log) { const f = fin[e.at]; if (f && e.state === 'EN_COLA') { e.state = f.ok ? 'ENVIADO' : 'ERROR'; e.ok = f.ok; e.error = f.ok ? '' : ocErrorGmail(f.error); e.sentAt = new Date().toISOString(); cambio = true; } }
+          if (cambio) await tx`update app.propiedades set valor = ${JSON.stringify(log)}, modificada_en = now() where clave = 'OC_MAIL_LOG'`;
+        });
         return Response.json({ ok: true });
       }
       const estado = await cargar(sql), libros: any[] = [];
@@ -247,6 +265,9 @@ Deno.serve(async (req) => {
       const parametros = Object.fromEntries(url.searchParams);
       const r = await correr(b => b.doGet({ parameter: parametros, parameters: Object.fromEntries(Object.entries(parametros).map(([k, v]) => [k, [v]])) }), false);
       const html = r && r.tipo === 'html';
+      // Retorno de la autorización de Lark: Supabase sirve el HTML como texto plano en su dominio,
+      // así que se vuelve a la web (Correos muestra el resultado guardado).
+      if (html && parametros.state && (parametros.code || parametros.error)) return new Response(null, { status: 302, headers: { ...h, Location: 'https://admin.oportunicars.cl/?vista=correos&lark=1' } });
       return new Response(r ? r.contenido : '', { headers: { ...h, 'Content-Type': html ? 'text/html; charset=utf-8' : 'application/json' } });
     }
     const texto = await req.text();

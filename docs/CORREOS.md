@@ -35,3 +35,11 @@ No incluye nada operativo (movimientos por clasificar, tareas, pendientes). Los 
   2. App ID + App Secret + región (Lark/Feishu). El secret queda en `OC_LARK_MAIL` (propiedades del script) y nunca vuelve al navegador.
   3. **Conectar cuenta Lark**: autoriza en Lark y vuelve a `doGet` (`ocMailCallback_`), que canjea el código y guarda el refresh token.
 - El refresh token de Lark rota en cada uso; el disparador horario lo renueva cada 2 días para que no venza entre envíos. Si Lark lo revoca o vence, Correos pide reconectar.
+
+## En Supabase (desde dic-2026)
+
+- El correo se arma en la función `sistema` de Supabase con el mismo código (backend.js empaqueta `backend/desplegado`).
+- **Gmail:** `MailApp.sendEmail` deja el correo en `app.correos_salida`; Apps Script (`RespaldoSupabase.gs › enviarCorreosSupabase`, cada 15 min) lo envía con la cuenta que ejecutó `activarRespaldoSupabase` (oportunicars.cl@gmail.com) y devuelve el resultado. El historial muestra «En cola» hasta ese momento y luego «Enviado» o el error real.
+- Correos da Gmail por operativo solo si Apps Script revisó la cola hace menos de 3 h (`OC_MAIL_GMAIL_POLL`) y el último envío no falló.
+- **Lark:** la URL de retorno es `https://lxyqosqgvkgjybgffdob.supabase.co/functions/v1/sistema`; el retorno redirige a `admin.oportunicars.cl/?vista=correos` (Supabase no sirve HTML en su dominio) y Correos muestra el resultado.
+- Programados: el reloj de pg_cron llama `enviarCorreosProgramados` cada hora (requiere `app.config tareas_activas = 'si'`).

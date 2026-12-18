@@ -57,6 +57,8 @@
     root.OCSistema?.setup({...options.system,canManage:options.profile?.manage,canClaxo:jt});
     root.OCConfig?.setup({store:options.system?.store,call:options.system?.call,canManage:!!options.profile?.manage,saveMovement:options.caja?.saveMovement,saveConcept:options.caja?.saveConcept});
     role=preview?resolveRole(options.user):(Object.hasOwn(roles,options.profile?.role)?options.profile.role:null);view=role?(admin&&['gerencial','administrador','finanzas'].includes(role)?'gerencial':roles[role].home):'pendiente';
+    // Vuelta desde la autorización de Lark (?vista=correos): abre Correos para Alex.
+    try{if(admin&&new URLSearchParams(location.search).get('vista')==='correos'){view='correos';history.replaceState(null,'',location.pathname+location.hash);}}catch(e){}
     host=document.createElement('div');host.id='oc-workspace';
     document.body.append(host);document.body.classList.add('workspace-open');
     render();

@@ -55,7 +55,15 @@ function channel(){
  const c=s.draft,ch=(s.data&&s.data.channels)||{},g=ch.gmail||{},l=ch.lark||{},lark=c.channel==='LARK';
  const opt=(v,label,sub)=>'<label class="ml-ch'+(c.channel===v?' ml-ch-on':'')+'"><input type="radio" name="ml-channel" value="'+v+'" '+(c.channel===v?'checked':'')+'><span><b>'+label+'</b><small>'+sub+'</small></span></label>';
  let body='';
- if(!lark){
+ if(!lark&&g.queue){
+  // Supabase: el sistema deja el correo en cola y Apps Script lo envía por Gmail cada 15 minutos.
+  const ago=g.lastPoll?Math.round((Date.now()-Date.parse(g.lastPoll))/60000):null;
+  body='<div class="ml-step"><p>'+(g.authorized?'<span class="oc-chip oc-chip-ok">Operativo</span> ':g.polling?'<span class="oc-chip oc-chip-bad">Gmail con error</span> ':'<span class="oc-chip oc-chip-warn">Falta activar</span> ')+
+   'Los correos quedan en cola y los envía Gmail desde <b>'+esc(g.sender||'oportunicars.cl@gmail.com')+'</b>. '+(ago===null?'Apps Script todavía no ha revisado la cola.':'Última revisión de la cola: hace '+(ago<60?ago+' min':Math.round(ago/60)+' h')+'.')+'</p>'+
+   (g.lastError?'<p class="ml-msg ml-bad">'+esc(g.lastError)+'</p>':'')+
+   (g.authorized?'':'<ol><li>Abre el proyecto de Apps Script con la cuenta <b>oportunicars.cl@gmail.com</b>.</li><li>En <b>Configuración › Propiedades del script</b> debe existir <code>OC_RESPALDO_SECRETO</code> (en Supabase: <code>select valor from app.config where clave=\'respaldo\'</code>).</li><li>En el editor ejecuta <b>activarRespaldoSupabase</b> y acepta los permisos (incluye enviar correo).</li><li>Vuelve y pulsa <b>Comprobar</b>.</li></ol>'+
+   '<div class="ml-actions"><a class="ml-btn ml-primary" href="'+esc(g.editorUrl||'https://script.google.com')+'" target="_blank" rel="noopener">Abrir Apps Script</a><button id="ml-check">Comprobar</button></div>')+'</div>';
+ }else if(!lark){
   body='<div class="ml-step"><p>'+(g.authorized?'<span class="oc-chip oc-chip-ok">Autorizado</span> ':'<span class="oc-chip oc-chip-warn">Falta autorizar</span> ')+'Los correos salen desde <b>'+esc(g.sender||'la cuenta Google dueña del sistema')+'</b> (máx. ~100 destinatarios al día).</p>'+
    (g.authorized?'':'<ol><li>Pulsa <b>Autorizar Gmail</b>. Se abre Google en otra pestaña.</li><li>Entra con <b>'+esc(g.sender||'la cuenta dueña del sistema')+'</b> (si estás con otra cuenta, cámbiala ahí).</li><li>Acepta los permisos y vuelve aquí: pulsa <b>Comprobar</b>.</li></ol>'+
    '<div class="ml-actions"><button id="ml-gauth" class="ml-primary" '+(g.url?'':'disabled title="Google no entregó el enlace: ejecuta activarCorreosSemanales() en el editor"')+'>Autorizar Gmail</button><button id="ml-check">Comprobar</button></div>')+
@@ -70,6 +78,7 @@ function channel(){
    '<label>App Secret<input id="ml-lsec" type="password" autocomplete="new-password" placeholder="'+(l.hasSecret?'Guardado ••••'+esc(l.secretEnd||''):'Pega el App Secret')+'"></label>'+
    '<label>Región<select id="ml-ldom"><option value="larksuite"'+(l.domain!=='feishu'?' selected':'')+'>Lark (larksuite.com)</option><option value="feishu"'+(l.domain==='feishu'?' selected':'')+'>Feishu (feishu.cn)</option></select></label></div>'+
    '<div class="ml-actions"><button id="ml-lsave">Guardar credenciales</button></div><p class="ml-hint">El App Secret queda guardado en Google y no se vuelve a mostrar.</p></div>'+
+   (l.last&&!l.connected?'<p class="ml-msg '+(l.last.ok?'ml-ok':'ml-bad')+'">'+esc(l.last.title+': '+l.last.text)+'</p>':'')+
    '<div class="ml-step"><p class="ml-step-t"><span>3</span> Conecta la cuenta que envía</p>'+(l.connected?'<p><span class="oc-chip oc-chip-ok">Conectado</span> Envía como <b>'+esc(l.account||'cuenta Lark')+'</b>'+(l.connectedAt?' · desde '+esc(new Date(l.connectedAt).toLocaleDateString('es-CL')):'')+'</p><div class="ml-actions"><button id="ml-lconn">Reconectar</button><button id="ml-ldisc">Desconectar</button><button id="ml-check">Comprobar</button></div>':
    '<p>Entra con la cuenta Lark desde la que saldrán los correos (por ejemplo, una de @oportunicars.cl) y acepta.</p><div class="ml-actions"><button id="ml-lconn" class="ml-primary" '+(l.appId&&l.hasSecret?'':'disabled title="Guarda primero las credenciales"')+'>Conectar cuenta Lark</button><button id="ml-check">Comprobar</button></div>')+'</div>';
  }
@@ -79,7 +88,7 @@ function history(){
  const log=(s.data&&s.data.log)||[];
  const kind={AUTO:'Programado',MANUAL:'Manual',PRUEBA:'Prueba'};
  return '<section class="oc-card ml-card"><h2>Historial de envíos</h2>'+(!log.length?'<p class="lq-empty">Todavía no se ha enviado ningún correo.</p>':
-  '<div class="oc-table-scroll"><table class="lq-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Destinatarios</th><th>Estado</th></tr></thead><tbody>'+log.map(e=>'<tr><td>'+fmtAt(e.at)+'</td><td>'+esc(kind[e.kind]||e.kind)+'</td><td>'+esc((e.to||[]).join(', '))+'</td><td>'+(e.ok?'<span class="oc-chip oc-chip-ok">Enviado</span>':'<span class="oc-chip oc-chip-bad">Error</span><small>'+esc(e.error)+'</small>')+'</td></tr>').join('')+'</tbody></table></div>')+'</section>';
+  '<div class="oc-table-scroll"><table class="lq-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Destinatarios</th><th>Estado</th></tr></thead><tbody>'+log.map(e=>'<tr><td>'+fmtAt(e.at)+'</td><td>'+esc(kind[e.kind]||e.kind)+'</td><td>'+esc((e.to||[]).join(', '))+'</td><td>'+(e.state==='EN_COLA'?'<span class="oc-chip oc-chip-warn">En cola</span><small>Sale por Gmail en los próximos 15 min</small>':e.ok?'<span class="oc-chip oc-chip-ok">Enviado</span>':'<span class="oc-chip oc-chip-bad">Error</span><small>'+esc(e.error)+'</small>')+'</td></tr>').join('')+'</tbody></table></div>')+'</section>';
 }
 // Vista previa: mismo motor y mismos datos que el envío (cargados al iniciar sesión).
 function previewHtml(){
@@ -117,7 +126,7 @@ async function openAuth(el,action,payload){
 async function recheck(el){s.busy=true;draw(el);try{const d=await call('mailLoad',{});const keep=s.dirty?clone(s.draft):null;take(d);if(keep){s.draft=keep;s.dirty=true;}const ch=d.channels||{};const ok=s.draft.channel==='LARK'?ch.lark&&ch.lark.connected:ch.gmail&&ch.gmail.authorized;s.message=ok?'Canal listo para enviar.':'Todavía no aparece autorizado.';s.tone=ok?'ok':'warn';}catch(e){s.message=e.message;s.tone='bad';}s.busy=false;draw(el);}
 async function run(el,action,payload,ok){
  s.busy=true;s.message=action==='mailSend'?'Enviando…':'Guardando…';s.tone='';draw(el);
- try{const data=await call(action,payload);const keep=action!=='mailSave'&&s.dirty?clone(s.draft):null;take(data);if(keep){s.draft=keep;s.dirty=true;}s.message=data.warning||ok;s.tone=data.warning?'warn':'ok';}
+ try{const data=await call(action,payload);const keep=action!=='mailSave'&&s.dirty?clone(s.draft):null;take(data);if(keep){s.draft=keep;s.dirty=true;}s.message=data.warning||(action==='mailSend'&&data.log&&data.log[0]&&data.log[0].state==='EN_COLA'?ok.replace(/enviad[oa] a/i,'en cola para')+' Gmail lo envía en los próximos 15 minutos.':ok);s.tone=data.warning?'warn':'ok';}
  catch(e){s.message=e.message;s.tone='bad';try{const d=await call('mailLoad',{});s.data.log=d.log;}catch(_){}}
  s.busy=false;draw(el);
 }
