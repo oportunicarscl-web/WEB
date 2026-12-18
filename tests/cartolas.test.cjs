@@ -117,3 +117,22 @@ test('BICE: lee movimientos sin N° de operación (compras con tarjeta)',()=>{
  const r=C.parse(t);assert.equal(r.format.id,'bice');assert.equal(r.rows.length,2);assert.equal(r.bad,0);
  assert.equal(r.rows[0].doc,'');assert.equal(r.rows[0].amount,149);assert.equal(r.rows[0].direction,'SALIDA');assert.equal(r.rows[1].doc,'208973370');
 });
+
+// ---- Banco BICE · cartola histórica (archivo .txt de ancho fijo, descargado del portal) ----
+test('BICE histórica: lee el archivo, calcula saldos desde el saldo inicial y cuadra con el final',()=>{
+ const t=require('fs').readFileSync(require('path').join(__dirname,'fixtures/bice-historica-nov.txt'),'latin1');
+ const r=C.parse(t);
+ assert.equal(r.format.id,'bice-historica');assert.ok(r.ok);assert.equal(r.bad,0);assert.equal(r.warning,'');
+ assert.equal(r.opening,0);assert.equal(r.rows.length,2);
+ assert.deepEqual(r.rows.map(x=>[x.date,x.direction,x.amount,x.balance,x.doc]),[['2026-11-27','ENTRADA',4000000,4000000,'65242862'],['2026-11-30','ENTRADA',6000000,10000000,'61343677']]);
+ assert.equal(r.final,10000000);assert.equal(r.header.to,'2026-11-30');assert.equal(r.header.account,'24005186');
+ assert.equal(C.accountFor(r.format,[{id:'CTA-BANCO-CHILE',name:'BICE'},{id:'X',name:'SCOTIABANK PERSONAL'}]).id,'CTA-BANCO-CHILE');
+});
+test('BICE histórica: cargos con signo menos y aviso si el archivo está incompleto',()=>{
+ const t=['100000102800024005186OPORTUNI CARS SPA                     202611300000000700000+  0',
+  '200000120261112000Saldo Inicial              00000000000000001000000+              0',
+  '200000120261113010Pago proveedor             00000123450000000300000-              0'].join('\r\n');
+ const r=C.parse(t);
+ assert.equal(r.rows[0].direction,'SALIDA');assert.equal(r.rows[0].balance,700000);assert.equal(r.opening,1000000);assert.equal(r.warning,'');
+ const mal=C.parse(t.replace('0000000700000+','0000000900000+'));assert.ok(/no calza/.test(mal.warning));
+});

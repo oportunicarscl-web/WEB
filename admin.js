@@ -71,6 +71,7 @@ function many(){
  const ok=s.parsed.filter(x=>!x.error),bad=s.parsed.length-ok.length;
  return `<div class="oc-caja-form">${accountSelect()}<label>Líneas<textarea id="ad-text" rows="10" placeholder="Pega aquí las líneas de la cartola (Scotiabank: tal cual se copian del PDF, con o sin el encabezado).&#10;Mercado Pago: en «Actividad», selecciona toda la página (Ctrl+A / Cmd+A), copia y pega aquí. Sirve página por página.&#10;También sirve: 15-10-2026 ; Depósito cliente ; 250.000">${esc(s.text)}</textarea></label></div>
  <p><small>Cartolas reconocidas: <b>Scotiabank</b> (copia del PDF «Consulta detalle de cartola emitida» o desde Excel). Las líneas de encabezado y pie de página se ignoran solas. Para otros casos: <b>fecha ; descripción ; monto</b> (negativo = salió) o <b>fecha ; descripción ; cargo ; abono</b>.</small></p>
+ <p><label class="oc-file">O sube el archivo de la cartola: <input type="file" id="ad-file" accept=".txt,.csv,.dat,text/plain"></label><br><small>BICE: «Cartola histórica» › Descargar en <b>.txt</b>. Se revisa igual que lo pegado antes de importar.</small></p>
  <p><button id="ad-parse">Revisar líneas</button></p>
  ${s.parsed.length?`<div class="oc-table-scroll"><table><thead><tr><th>#</th><th>Fecha</th><th>Descripción</th><th>Monto</th><th></th></tr></thead><tbody>${s.parsed.map(x=>x.error?`<tr><td>${x.line}</td><td colspan="3">${esc(x.raw)}</td><td><span class="oc-chip oc-chip-bad">${esc(x.error)}</span></td></tr>`:`<tr><td>${x.line}</td><td>${esc(fmtDate(x.date))}</td><td>${esc(x.description)}</td><td class="${x.direction==='ENTRADA'?'oc-in':'oc-out'}">${x.direction==='ENTRADA'?'+':'−'}${money(x.amount)}</td><td><span class="oc-chip oc-chip-ok">Listo</span></td></tr>`).join('')}</tbody></table></div>
  <p>${ok.length} listas${bad?` · ${bad} con error (corrígelas para guardar)`:''}</p><p><button id="ad-save" ${bad||!ok.length||s.busy?'disabled':''}>Guardar ${ok.length} movimientos</button></p>`:''}`;
@@ -206,6 +207,12 @@ function wire(el){
   if(f.car&&!car){s.message='Elige un auto de la lista.';draw(el);return;}
   submit(el,[{date:f.date,direction:f.direction,amount:Number(f.amount),description:f.description,conceptId:f.conceptId||'',vehicleId:car?String(car.id):''}],f.accountId||s.account);};
  const tk=el.querySelector('#ad-token');if(tk)tk.onclick=()=>root.OCCajaNueva?.tokenDialog(el);
+ const file=el.querySelector('#ad-file');if(file)file.onchange=async()=>{const f=file.files&&file.files[0];if(!f)return;
+  if(f.size>5e6){s.message='El archivo es demasiado grande (máximo 5 MB).';draw(el);return;}
+  const buf=await f.arrayBuffer();let t=new TextDecoder('utf-8').decode(buf);if(t.includes('\uFFFD'))t=new TextDecoder('windows-1252').decode(buf);
+  s.text=t;s.message='';s.opening=null;s.accountTouched=false;s.requestId=uid();
+  if(analyze()){s.parsed=[];}else s.message='No reconocí el formato de «'+f.name+'». Sube la cartola tal como la descarga el banco, o pega las líneas.';
+  draw(el);};
  const text=el.querySelector('#ad-text');if(text){text.oninput=()=>{s.text=text.value;};text.onpaste=()=>setTimeout(()=>{s.text=text.value;s.message='';s.opening=null;s.requestId=uid();if(analyze()){s.parsed=[];draw(el);}},0);}
  const parse=el.querySelector('#ad-parse');if(parse)parse.onclick=()=>{s.message='';s.opening=null;s.requestId=uid();if(analyze())s.parsed=[];else s.parsed=parseLines(s.text);draw(el);};
  const back=el.querySelector('#ad-cart-back');if(back)back.onclick=()=>{s.cart=null;s.opening=null;draw(el);};

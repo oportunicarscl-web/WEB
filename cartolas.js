@@ -146,7 +146,38 @@ const bice={
   return {opening,openingSource:f?'linea':'cartola',periodOpening:periodo,from:f?f.date:'',to,warning};
  }
 };
-const FORMATS=[scotiabank,mercadopago,bice];
+// ---- Banco BICE · «Cartola histórica» descargada como archivo .txt (ancho fijo) ----
+// 1 = encabezado: cuenta (11), titular, fecha de corte AAAAMMDD, saldo final (13) y signo.
+// 2 = movimiento: cuenta (6) · AAAAMMDD · código (3) · descripción (27) · N° documento (10) · monto (13) · signo (+ abono, - cargo).
+//     La primera línea 2 es «Saldo Inicial». El archivo no trae saldo por línea: se calcula sumando desde el saldo inicial.
+// 3 = pie con totales (se ignora).
+const BICE_HIST=/^2\d{6}(\d{4})(\d{2})(\d{2})(\d{3})(.{27})(\d{10})(\d{13})([+-])/;
+const BICE_HIST_CAB=/^1\d{6}\d{3}(\d{11})(.*?)\s+(\d{4})(\d{2})(\d{2})(\d{13})([+-])/;
+const biceHistorica={
+ id:'bice-historica',name:'Banco BICE · cartola histórica (archivo)',account:/bice/i,
+ detect(text){const l=String(text||'').split(/\r?\n/);return l.some(x=>BICE_HIST_CAB.test(x))&&l.some(x=>BICE_HIST.test(x))?Math.max(1,this.read(text).rows.length):0;},
+ read(text){
+  const rows=[];let opening=null,prev=null,ignored=0;
+  String(text||'').split(/\r?\n/).forEach(line=>{
+   const m=BICE_HIST.exec(line);if(!m)return;
+   const date=isoDate(m[3],m[2],m[1]),amount=Number(m[7]),desc=m[5].replace(/\s+/g,' ').trim();
+   if(!date){ignored++;return;}
+   if(/^saldo inicial/i.test(desc)){opening=m[8]==='-'?-amount:amount;prev=opening;return;}
+   if(!amount){ignored++;return;}
+   const direction=m[8]==='-'?'SALIDA':'ENTRADA';
+   prev=(prev===null?0:prev)+(direction==='ENTRADA'?amount:-amount);
+   rows.push({date,description:desc,doc:m[6].replace(/^0+/,''),amount,balance:prev,direction});
+  });
+  return {rows,ignored,opening};
+ },
+ header(text){
+  const r=this.read(text),c=String(text||'').split(/\r?\n/).map(l=>BICE_HIST_CAB.exec(l)).find(Boolean);
+  const fin=c?(c[7]==='-'?-1:1)*Number(c[6]):null,ultimo=r.rows.length?r.rows[r.rows.length-1].balance:r.opening;
+  const warning=fin!==null&&ultimo!==fin?'El saldo final del archivo ('+fin.toLocaleString('es-CL')+') no calza con la suma de sus movimientos ('+(ultimo||0).toLocaleString('es-CL')+'): revisa que el archivo esté completo.':'';
+  return {opening:r.opening,openingSource:'cartola',from:r.rows[0]?r.rows[0].date:'',to:c?isoDate(c[5],c[4],c[3]):'',warning,account:c?c[1].replace(/^0+/,''):''};
+ }
+};
+const FORMATS=[scotiabank,mercadopago,biceHistorica,bice];
 
 
 function detect(text){
