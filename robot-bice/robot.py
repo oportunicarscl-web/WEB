@@ -286,21 +286,48 @@ def guardar_captura(page, cfg: Config) -> None:
         pass
 
 
+class SesionVencida(RobotError):
+    """BICE devolvió al formulario de ingreso: la sesión guardada ya no sirve."""
+
+
+def _adentro_una_vez(page) -> bool:
+    """El portal con la sesión abierta: dirección del portal, csrf y el menú con «Cerrar sesión».
+
+    El csrf solo no basta: BICE lo entrega también cuando la sesión venció (login/end con isLoggedIn=false)
+    y enseguida manda al formulario. Por eso se exige además el menú de la sesión abierta.
+    """
+    try:
+        if "banking.bice.cl" not in page.url:
+            return False
+        if not page.evaluate("() => sessionStorage.getItem('csrf')"):
+            return False
+        return page.get_by_text(re.compile(r"Cerrar sesi[oó]n", re.I)).count() > 0
+    except Exception:  # noqa: BLE001 — la página está navegando
+        return False
+
+
+def portal_adentro(page) -> bool:
+    """Adentro y estable (sigue adentro 2 segundos después: no fue un paso de redirección)."""
+    if not _adentro_una_vez(page):
+        return False
+    page.wait_for_timeout(2000)
+    return _adentro_una_vez(page)
+
+
+def en_formulario(page) -> bool:
+    """El formulario de ingreso de BICE está a la vista."""
+    try:
+        return "login.bice.cl" in page.url and page.locator("#username").is_visible()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def entrar(page, cfg: Config) -> None:
     """Abre el portal y, si la sesión guardada no sirve, entra con RUT y clave (espera BICE Pass si lo pide)."""
     page.goto(PORTAL, wait_until="domcontentloaded", timeout=60000)
 
-    def sesion_lista() -> bool:
-        try:
-            return "banking.bice.cl" in page.url and bool(page.evaluate("() => sessionStorage.getItem('csrf')"))
-        except Exception:  # noqa: BLE001 — la página está navegando
-            return False
-
-    def en_login() -> bool:
-        try:
-            return "login.bice.cl" in page.url and page.locator("#username").is_visible()
-        except Exception:  # noqa: BLE001
-            return False
+    sesion_lista = lambda: portal_adentro(page)  # noqa: E731
+    en_login = lambda: en_formulario(page)  # noqa: E731
 
     limite = time.time() + 90
     while time.time() < limite and not (sesion_lista() or en_login()):
@@ -339,13 +366,22 @@ def navegar_cartola(page, cfg: Config, conocidas: set[str]) -> dict[str, Any]:
     """Como una persona: «Cartola provisoria» y luego «Siguiente» (pausas de 5-10 s) hasta encontrar un movimiento
     que Oportunicars ya tiene, o hasta la última página. Lee lo que la propia página carga; no hace consultas propias."""
     pausa(page)
+    if en_formulario(page) or not _adentro_una_vez(page):
+        raise SesionVencida("BICE volvió al formulario de ingreso antes de abrir la cartola")
     boton = page.get_by_role("button", name=re.compile(r"Cartola provisoria", re.I))
-    with _espera_cartola(page) as r:
-        if boton.count() and boton.first.is_visible():
-            boton.first.click()
-        else:
-            page.goto(PORTAL + "cartola/cta-mn/consultar", wait_until="domcontentloaded")
-    paginas = [_cartola_de(r.value)]
+    try:
+        with _espera_cartola(page) as r:
+            if boton.count() and boton.first.is_visible():
+                boton.first.click()
+            else:
+                page.goto(PORTAL + "cartola/cta-mn/consultar", wait_until="domcontentloaded")
+        primera = r.value
+    except Exception as exc:  # noqa: BLE001 — la página no cargó la cartola
+        if en_formulario(page) or "login.bice.cl" in page.url:
+            raise SesionVencida("BICE pidió ingresar de nuevo al abrir la cartola") from None
+        guardar_captura(page, cfg)
+        raise RobotError(f"La cartola no cargó ({type(exc).__name__}); página: {page.url.split('?')[0]}") from None
+    paginas = [_cartola_de(primera)]
     cuerpo = r.value.request.post_data_json or {}
     if re.sub(r"\D", "", str(cuerpo.get("accountId", ""))) != re.sub(r"\D", "", cfg.cuenta_bice):
         guardar_captura(page, cfg)
@@ -399,15 +435,25 @@ def navegar_cartola(page, cfg: Config, conocidas: set[str]) -> dict[str, Any]:
             "ops": [o for p in paginas for o in (p.get("operations") or [])], "paginas": n, "total_paginas": total}
 
 
-def _navegador(pw, cfg: Config):
-    """Chromium visible con la sesión guardada de BICE (si hay)."""
+def _navegador(pw, cfg: Config, con_sesion: bool = True):
+    """Chromium visible; con la sesión guardada de BICE si hay y se pide."""
     cfg.datos.mkdir(parents=True, exist_ok=True)
     sesion = cfg.datos / "sesion.json"
     nav = pw.chromium.launch(headless=os.environ.get("ROBOT_VISIBLE") != "1",
                              args=["--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage"])
-    ctx = nav.new_context(storage_state=str(sesion) if sesion.exists() else None, locale="es-CL",
+    usar = con_sesion and sesion.exists()
+    ctx = nav.new_context(storage_state=str(sesion) if usar else None, locale="es-CL",
                           timezone_id="America/Santiago", viewport={"width": 1280, "height": 860})
     return nav, ctx, sesion
+
+
+def olvidar_sesion(cfg: Config) -> None:
+    """Borra la sesión guardada para que el próximo intento entre desde cero con RUT y clave."""
+    try:
+        (cfg.datos / "sesion.json").unlink()
+        log.info("sesión guardada borrada: el próximo ingreso es desde cero")
+    except FileNotFoundError:
+        pass
 
 
 def leer_bice(cfg: Config, conocidas: set[str]) -> dict[str, Any]:
@@ -415,16 +461,26 @@ def leer_bice(cfg: Config, conocidas: set[str]) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
-        nav, ctx, sesion = _navegador(pw, cfg)
-        try:
-            page = ctx.new_page()
-            entrar(page, cfg)
-            datos = navegar_cartola(page, cfg, conocidas)
-            ctx.storage_state(path=str(sesion))  # BICE recuerda el equipo: menos aprobaciones la próxima vez
-            os.chmod(sesion, 0o600)
-        finally:
-            nav.close()
-    return datos
+        for intento in (1, 2):  # 1: con la sesión guardada · 2: desde cero si BICE la dio por vencida
+            nav, ctx, sesion = _navegador(pw, cfg, con_sesion=(intento == 1))
+            try:
+                page = ctx.new_page()
+                entrar(page, cfg)
+                datos = navegar_cartola(page, cfg, conocidas)
+                ctx.storage_state(path=str(sesion))  # BICE recuerda el equipo: menos aprobaciones la próxima vez
+                os.chmod(sesion, 0o600)
+                return datos
+            except SesionVencida as exc:
+                log.info("%s: entro de nuevo desde cero", exc)
+                olvidar_sesion(cfg)
+                if intento == 2:
+                    raise RobotError("BICE no mantuvo la sesión ni entrando desde cero") from None
+            except Exception:
+                olvidar_sesion(cfg)  # que el reintento de los 15 minutos parta limpio
+                raise
+            finally:
+                nav.close()
+    raise RobotError("No pude leer BICE")
 
 
 def recortar(cfg: Config, opening: int, rows: list[dict[str, Any]], conocidas: set[str]) -> tuple[int, list[dict[str, Any]]]:

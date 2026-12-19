@@ -178,3 +178,41 @@ def test_pagina_siguiente_viene_como_lista():
     assert robot._cartola_de(R({"operations": [], "pagination": {"totalPages": 1}}))["operations"] == []
     with pytest.raises(robot.RobotError):
         robot._cartola_de(R({"errorCode": "X"}))
+
+
+class PaginaFalsa:
+    """Imita lo justo de una página de Playwright para probar la detección de sesión."""
+    def __init__(self, url, csrf, menu_cerrar, formulario=False):
+        self.url, self._csrf, self._menu, self._form = url, csrf, menu_cerrar, formulario
+    def evaluate(self, js): return self._csrf
+    def wait_for_timeout(self, ms): pass
+    def get_by_text(self, rx):
+        pag = self
+        class L:
+            def count(self): return 1 if pag._menu else 0
+        return L()
+    def locator(self, sel):
+        pag = self
+        class L:
+            def is_visible(self): return pag._form
+        return L()
+
+
+def test_csrf_de_sesion_vencida_no_cuenta_como_adentro():
+    # Lo que pasaba a las 18:20: BICE entrega csrf (login/end con isLoggedIn=false) y luego manda al formulario.
+    vencida = PaginaFalsa("https://banking.bice.cl/", csrf="abc", menu_cerrar=False)
+    assert robot.portal_adentro(vencida) is False
+    adentro = PaginaFalsa("https://banking.bice.cl/resumen/resumen-productos", csrf="abc", menu_cerrar=True)
+    assert robot.portal_adentro(adentro) is True
+    sin_csrf = PaginaFalsa("https://banking.bice.cl/resumen", csrf=None, menu_cerrar=True)
+    assert robot.portal_adentro(sin_csrf) is False
+    login = PaginaFalsa("https://login.bice.cl/?x=1", csrf="abc", menu_cerrar=False, formulario=True)
+    assert robot.portal_adentro(login) is False and robot.en_formulario(login) is True
+
+
+def test_olvidar_sesion(tmp_path):
+    c = cfg(datos=tmp_path)
+    (tmp_path / "sesion.json").write_text("{}")
+    robot.olvidar_sesion(c)
+    assert not (tmp_path / "sesion.json").exists()
+    robot.olvidar_sesion(c)  # sin archivo no falla
