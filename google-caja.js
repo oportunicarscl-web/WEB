@@ -40,7 +40,7 @@
   function state(){
    if(!cache){
     const report=root.OCSystemCore.reports({...D,fixed:[]},today());
-    cache={...D,raw:D,report,links:{forecasts:D.forecasts.map(f=>({proyeccion_id:f.proyeccion_id,fecha:f.fecha,direccion:f.direccion,descripcion:f.descripcion,vehiculo_id:f.vehiculo_id})),loans:D.loans.map(l=>({prestamo_id:l.prestamo_id,nombre:l.nombre}))}};
+    cache={...D,raw:D,report,links:{forecasts:D.forecasts.map(f=>({proyeccion_id:f.proyeccion_id,fecha:f.fecha,direccion:f.direccion,descripcion:f.descripcion,vehiculo_id:f.vehiculo_id})),loans:D.loans.filter(l=>l.estado_registro!=='ANULADO').map(l=>({prestamo_id:l.prestamo_id,nombre:l.nombre,sentido:l.sentido}))}};
    }
    return cache;
   }

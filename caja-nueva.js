@@ -168,12 +168,15 @@ function bulkBar(){
   ${c&&c.vehicleOperation?`<input id="cn-bulk-car" list="cn-cars" placeholder="Auto (patente, marca o modelo)" value="${esc(s.bulk.car)}">`:''}
   <button id="cn-bulk-apply"${c&&!s.busy?'':' disabled'}>Asignar a los ${ms.length}</button>${unconf?`<button id="cn-bulk-confirm"${s.busy?' disabled':''}>Confirmar ${unconf} importe${unconf===1?'':'s'}</button>`:''}<button id="cn-bulk-clear" class="cn-undo">Quitar selección</button></div>`;
 }
-async function bulkApply(el){
+async function bulkApply(el,links){
  const c=s.concepts.find(x=>x.id===s.bulk.concept);if(!c||s.busy)return;
+ if(['APORTE_CAPITAL','PRESTAMO'].includes(c.nature)&&!links){const first=s.movements.find(x=>s.sel.has(x.id));if(!first)return;
+  if(c.nature==='APORTE_CAPITAL'&&first.direction===SAL){s.message='Un aporte de socio siempre es ingreso: los seleccionados son egresos.';draw(el);return;}
+  linkDialog(el,{...first,classification:c,description:`${s.sel.size} movimientos seleccionados`},null,f=>bulkApply(el,f));return;}
  let v=null;if(c.vehicleOperation&&s.bulk.car.trim()){v=carFind(s.bulk.car);if(!v){s.message='Elige un auto de la lista (patente, marca o modelo).';draw(el);return;}}
  const ids=[...s.sel];s.busy=true;let n=0;
  for(const id of ids){const m=s.movements.find(x=>x.id===id);if(!m)continue;s.message=`Asignando ${n+1} de ${ids.length}…`;draw(el);
-  try{const next=root.OCCaja.classify(m,c,v?String(v.id):(m.classification?.vehicleId||null),s.inventory.map(x=>({...x,id:x.id})));
+  try{const next={...root.OCCaja.classify(m,c,v?String(v.id):(m.classification?.vehicleId||null),s.inventory.map(x=>({...x,id:x.id}))),...(links||{})};
    const saved=await config.saveMovement(next);replace({...(saved||next),saving:false});n++;s.sel.delete(id);}
   catch(e){s.message=e.message+` (${n} de ${ids.length} asignados)`;s.err=s.message;break;}}
  s.busy=false;if(n===ids.length){s.message=`${n} movimiento${n===1?'':'s'} asignado${n===1?'':'s'} a «${c.name}»${v?' · '+carLabel(v):''}.`;s.bulk={concept:'',car:''};}draw(el);
@@ -276,7 +279,7 @@ function wire(el){
  el.querySelectorAll('[data-concept]').forEach(b=>b.onchange=()=>{
   if(!b.value)return;const m=s.movements.find(x=>x.id===b.dataset.concept),c=s.concepts.find(x=>x.id===b.value);
   try{const next=root.OCCaja.classify(m,c,m.classification?.vehicleId||null,s.inventory.map(v=>({...v,id:v.id})));
-   if(['APORTE_CAPITAL','PRESTAMO'].includes(c.nature)){if(mode==='hist'){if(c.nature==='APORTE_CAPITAL'&&next.direction!=='ENTRADA'){next.direction='ENTRADA';next.directionInferred=true;}linkDialog(el,next,b);return;}b.value='';s.message='Los aportes y préstamos se completan en la Caja histórica con su detalle.';draw(el);return;}
+   if(['APORTE_CAPITAL','PRESTAMO'].includes(c.nature)){if(c.nature==='APORTE_CAPITAL'&&next.direction!=='ENTRADA'){if(mode!=='hist'&&next.direction===SAL){b.value='';s.message='Un aporte de socio siempre es ingreso: este movimiento es egreso.';draw(el);return;}next.direction='ENTRADA';next.directionInferred=true;}linkDialog(el,next,b);return;}
    persist(el,next);}catch(e){s.message=e.message;draw(el);}
  });
  el.querySelectorAll('[data-car]').forEach(b=>b.onchange=()=>{
@@ -331,21 +334,31 @@ async function autoMatch(el){
 // Corregir un atajo mal ingresado (solo administrador): fecha, monto, ingreso/egreso, cuenta, concepto, auto y comentario.
 // Aportes y préstamos (solo Caja histórica): piden el socio o el préstamo antes de guardar.
 // El aporte siempre es un ingreso y el socio sale de la lista cerrada de Configuración → Socios.
-async function linkDialog(el,next,select){
+// Préstamo: qué componentes calzan con el sentido del préstamo y si entró o salió la plata (igual que valida el servidor).
+function loanParts(loan,dir){const all=[['DESEMBOLSO','Desembolso (entra o sale el préstamo)'],['AMORTIZACION','Devolución de principal'],['INTERES','Interés']];
+ if(!loan||!loan.sentido||!dir)return all;const inn=x=>loan.sentido==='RECIBIDO'?x==='DESEMBOLSO':x!=='DESEMBOLSO';
+ return all.filter(([k])=>(inn(k)?ENT:SAL)===dir);}
+async function linkDialog(el,next,select,onDone){
  const c=next.classification||{},aporte=c.nature==='APORTE_CAPITAL',loans=config.loans||[];
  let socios=[];if(aporte){try{socios=(await root.OCConfig?.socios()||[]).filter(x=>x.habilitado!=='NO').map(x=>x.nombre);}catch(e){s.message=e.message;draw(el);if(select)select.value='';return;}}
  const guess=socios.find(n=>n.toLowerCase()===String(next.socio||'').trim().toLowerCase())||socios.find(n=>String(next.description||'').toLowerCase().includes(n.toLowerCase()))||'';
  const opt=(rows,cur)=>'<option value="">Elegir…</option>'+rows.map(([v,l])=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(l)}</option>`).join('');
+ const lone=loans.length===1?String(loans[0].prestamo_id):'',curLoan=next.prestamoId||lone;
  const d=document.createElement('dialog');d.className='oc-dialog';d.dataset.cnDialog='';
- d.innerHTML=`<form><h2>${aporte?'Aporte de capital':'Préstamo'}</h2><p>${esc(fmtDate(next.date))} · ${esc(next.description||'')} · <b>${money(next.amount)}</b></p><div class="oc-caja-form">${aporte
+ d.innerHTML=`<form><h2>${aporte?'Aporte de capital':'Préstamo'}</h2><p>${onDone?esc(next.description||''):`${esc(fmtDate(next.date))} · ${esc(next.description||'')} · <b>${money(next.amount)}</b>`} · ${next.direction===ENT?'ingreso':next.direction===SAL?'egreso':'sin sentido'}</p><div class="oc-caja-form">${aporte
   ?(socios.length?`<label>Socio<select name="socio" required>${opt(socios.map(n=>[n,n]),guess)}</select></label><p><small>Queda registrado como ingreso.</small></p>`:'<p>No hay socios creados. Agrégalos en Configuración → Socios.</p>')
-  :`<label>Préstamo<select name="prestamoId" required>${opt(loans.map(l=>[String(l.prestamo_id),l.nombre||String(l.prestamo_id)]),next.prestamoId)}</select></label><label>Componente<select name="loanComponent" required>${opt([['DESEMBOLSO','Desembolso (entra el préstamo)'],['AMORTIZACION','Devolución de principal'],['INTERES','Interés']],next.loanComponent)}</select></label>${loans.length?'':'<p><small>No hay préstamos creados. Créalo primero en Compromisos no caja → Préstamos.</small></p>'}`}
+  :`<label>Préstamo<select name="prestamoId" required>${opt(loans.map(l=>[String(l.prestamo_id),(l.nombre||String(l.prestamo_id))+(l.sentido?' · '+(l.sentido==='RECIBIDO'?'recibido':'otorgado'):'')]),curLoan)}</select></label><label>Componente<select name="loanComponent" required></select></label>${loans.length?'':'<p><small>No hay préstamos creados. Créalo primero en Compromisos no caja → Préstamos.</small></p>'}`}
  </div><p role="status"></p><button type="submit"${!aporte&&!loans.length||aporte&&!socios.length?' disabled':''}>Guardar</button> <button type="button" id="cn-cancel">Cancelar</button></form>`;
  const close=()=>{if(select)select.value='';d.close();};
  document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();d.querySelector('#cn-cancel').onclick=close;
- d.querySelector('form').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
-  if(aporte)f.socio=String(f.socio||'').trim();if(aporte&&!f.socio){d.querySelector('[role=status]').textContent='Indica el socio.';return;}
-  d.close();persist(el,{...next,...f});};
+ const lSel=d.querySelector('[name=prestamoId]'),cSel=d.querySelector('[name=loanComponent]');
+ const paintParts=()=>{if(!cSel)return;const loan=loans.find(l=>String(l.prestamo_id)===lSel.value),parts=loanParts(loan,next.direction),cur=cSel.value||next.loanComponent;
+  cSel.innerHTML=opt(parts,parts.length===1?parts[0][0]:cur);if(parts.length===1)cSel.value=parts[0][0];};
+ if(lSel){lSel.onchange=paintParts;paintParts();}
+ d.querySelector('form').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),st=d.querySelector('[role=status]');
+  if(aporte)f.socio=String(f.socio||'').trim();if(aporte&&!f.socio){st.textContent='Indica el socio.';return;}
+  if(!aporte&&(!f.prestamoId||!f.loanComponent)){st.textContent='Elige el préstamo y el componente.';return;}
+  d.close();if(onDone)onDone(f);else persist(el,{...next,...f});};
 }
 // Editar todo lo editable: lo ingresado por personas entero; lo del banco / Mercado Pago solo ingreso-egreso, concepto y auto.
 // Dividir pago: N partes que suman exactamente el monto. La última parte se completa sola con lo que falta.
@@ -375,7 +388,7 @@ function splitDialog(el,m){
 }
 function editDialog(el,m){
  const own=isOwn(m),c=m.classification,acc=accountsInfo(),carOf=id=>{const v=s.inventory.find(x=>String(x.id)===String(id));return v?carLabel(v):'';};
- const opts=s.concepts.filter(x=>!['APORTE_CAPITAL','PRESTAMO'].includes(x.nature)||(c&&c.id===x.id));
+ const opts=s.concepts;
  const d=document.createElement('dialog');d.className='oc-dialog';d.dataset.cnDialog='';
  d.innerHTML=`<form><h2>Editar movimiento</h2>${own?'<p><small>Ingresado a mano o por atajo: puedes corregir todos los datos.</small></p>':`<p><small>Viene de ${esc(m.account)}: cuenta, fecha, monto y descripción son del banco y no se cambian.</small></p><p><b>${esc(m.account)} · ${esc(fmtDate(m.date))} · ${money(m.amount)}</b><br>${esc(m.description)}</p>`}<div class="oc-caja-form">
   ${own?`<label>Fecha<input name="date" type="date" required value="${esc(m.date||'')}"></label>
@@ -393,8 +406,13 @@ function editDialog(el,m){
   const carTxt=String(f.car||'').trim(),v=carTxt?carFind(carTxt):null;
   if(carTxt&&!v){st.textContent='Elige un auto de la lista (patente, marca o modelo).';return;}
   btn.disabled=true;st.textContent='Guardando…';
-  try{const next=await config.editMovement(m,{date:f.date,amount:f.amount===undefined?undefined:Number(f.amount),accountId:f.accountId,description:f.description,direction:f.direction,conceptId:f.conceptId,vehicleId:v?String(v.id):''});
-   if(next)replace(next);d.close();s.message='Movimiento corregido.';draw(el);if(mode==='nueva'&&own){matched=false;autoMatch(el);}}
+  const C=s.concepts.find(x=>x.id===f.conceptId),link=C&&['APORTE_CAPITAL','PRESTAMO'].includes(C.nature)&&!(c&&c.id===C.id);
+  if(link&&C.nature==='APORTE_CAPITAL'&&f.direction!==ENT){st.textContent='Un aporte de socio siempre es ingreso.';btn.disabled=false;return;}
+  try{// Aporte o préstamo nuevo: se guarda lo demás con el concepto actual y luego se pide socio o préstamo (lo exige el servidor).
+   const next=await config.editMovement(m,{date:f.date,amount:f.amount===undefined?undefined:Number(f.amount),accountId:f.accountId,description:f.description,direction:f.direction,conceptId:link?(c?c.id:''):f.conceptId,vehicleId:link?(c&&c.vehicleId?String(c.vehicleId):''):(v?String(v.id):'')});
+   if(next)replace(next);d.close();
+   if(link){const cur=s.movements.find(x=>x.id===m.id)||next||m;linkDialog(el,root.OCCaja.classify(cur,C,null,s.inventory.map(x=>({...x,id:x.id}))));return;}
+   s.message='Movimiento corregido.';draw(el);if(mode==='nueva'&&own){matched=false;autoMatch(el);}}
   catch(err){st.textContent=err.message;btn.disabled=false;}
  };
 }
