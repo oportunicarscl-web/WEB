@@ -334,6 +334,8 @@ async function autoMatch(el){
 // Corregir un atajo mal ingresado (solo administrador): fecha, monto, ingreso/egreso, cuenta, concepto, auto y comentario.
 // Aportes y préstamos (solo Caja histórica): piden el socio o el préstamo antes de guardar.
 // El aporte siempre es un ingreso y el socio sale de la lista cerrada de Configuración → Socios.
+// Nombre de la contraparte desde la glosa del banco («de NOMBRE Rut…» o «cuenta N Banco, NOMBRE, Rut…»).
+function guessParty(t){t=String(t||'');let m=/de\s+(.+?)\s+Rut\b/i.exec(t)||/cuenta\s+\d+\s+[^,]+,\s*([^,]+),/i.exec(t);return m?m[1].replace(/\.$/,'').trim().slice(0,120):'';}
 // Préstamo: qué componentes calzan con el sentido del préstamo y si entró o salió la plata (igual que valida el servidor).
 function loanParts(loan,dir){const all=[['DESEMBOLSO','Desembolso (entra o sale el préstamo)'],['AMORTIZACION','Devolución de principal'],['INTERES','Interés']];
  if(!loan||!loan.sentido||!dir)return all;const inn=x=>loan.sentido==='RECIBIDO'?x==='DESEMBOLSO':x!=='DESEMBOLSO';
@@ -347,17 +349,34 @@ async function linkDialog(el,next,select,onDone){
  const d=document.createElement('dialog');d.className='oc-dialog';d.dataset.cnDialog='';
  d.innerHTML=`<form><h2>${aporte?'Aporte de capital':'Préstamo'}</h2><p>${onDone?esc(next.description||''):`${esc(fmtDate(next.date))} · ${esc(next.description||'')} · <b>${money(next.amount)}</b>`} · ${next.direction===ENT?'ingreso':next.direction===SAL?'egreso':'sin sentido'}</p><div class="oc-caja-form">${aporte
   ?(socios.length?`<label>Socio<select name="socio" required>${opt(socios.map(n=>[n,n]),guess)}</select></label><p><small>Queda registrado como ingreso.</small></p>`:'<p>No hay socios creados. Agrégalos en Configuración → Socios.</p>')
-  :`<label>Préstamo<select name="prestamoId" required>${opt(loans.map(l=>[String(l.prestamo_id),(l.nombre||String(l.prestamo_id))+(l.sentido?' · '+(l.sentido==='RECIBIDO'?'recibido':'otorgado'):'')]),curLoan)}</select></label><label>Componente<select name="loanComponent" required></select></label>${loans.length?'':'<p><small>No hay préstamos creados. Créalo primero en Compromisos no caja → Préstamos.</small></p>'}`}
+  :`<label>Préstamo<select name="prestamoId" required>${opt(loans.map(l=>[String(l.prestamo_id),(l.nombre||String(l.prestamo_id))+(l.sentido?' · '+(l.sentido==='RECIBIDO'?'recibido':'otorgado'):'')]).concat(config.createLoan?[['__new','＋ Crear préstamo nuevo…']]:[]),curLoan||(loans.length?'':'__new'))}</select></label>
+   <fieldset id="cn-newloan" hidden><legend>Préstamo nuevo</legend>
+    <label>Nombre / contraparte<input name="nl_nombre" maxlength="120" value="${esc(guessParty(next.description))}"></label>
+    <label>Tipo<select name="nl_sentido"><option value="RECIBIDO"${next.direction!==SAL?' selected':''}>Recibido (nos prestan)</option><option value="OTORGADO"${next.direction===SAL?' selected':''}>Otorgado (prestamos nosotros)</option></select></label>
+    <label>Vencimiento (opcional)<input name="nl_vence" type="date"></label>
+    <p><small>Parte en $0 el día anterior a este movimiento; este movimiento queda como su desembolso.</small></p>
+   </fieldset>
+   <label>Componente<select name="loanComponent" required></select></label>`}
  </div><p role="status"></p><button type="submit"${!aporte&&!loans.length||aporte&&!socios.length?' disabled':''}>Guardar</button> <button type="button" id="cn-cancel">Cancelar</button></form>`;
  const close=()=>{if(select)select.value='';d.close();};
  document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();d.querySelector('#cn-cancel').onclick=close;
- const lSel=d.querySelector('[name=prestamoId]'),cSel=d.querySelector('[name=loanComponent]');
- const paintParts=()=>{if(!cSel)return;const loan=loans.find(l=>String(l.prestamo_id)===lSel.value),parts=loanParts(loan,next.direction),cur=cSel.value||next.loanComponent;
+ const lSel=d.querySelector('[name=prestamoId]'),cSel=d.querySelector('[name=loanComponent]'),nl=d.querySelector('#cn-newloan'),nlS=d.querySelector('[name=nl_sentido]');
+ if(nlS)nlS.onchange=()=>paintParts();
+ const paintParts=()=>{if(!cSel)return;const isNew=lSel.value==='__new';if(nl)nl.hidden=!isNew;const loan=isNew?{sentido:nlS.value}:loans.find(l=>String(l.prestamo_id)===lSel.value),parts=loanParts(loan,next.direction),cur=cSel.value||next.loanComponent;
   cSel.innerHTML=opt(parts,parts.length===1?parts[0][0]:cur);if(parts.length===1)cSel.value=parts[0][0];};
  if(lSel){lSel.onchange=paintParts;paintParts();}
- d.querySelector('form').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),st=d.querySelector('[role=status]');
+ d.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),st=d.querySelector('[role=status]'),btn=d.querySelector('[type=submit]');
   if(aporte)f.socio=String(f.socio||'').trim();if(aporte&&!f.socio){st.textContent='Indica el socio.';return;}
   if(!aporte&&(!f.prestamoId||!f.loanComponent)){st.textContent='Elige el préstamo y el componente.';return;}
+  if(!aporte&&f.prestamoId==='__new'){
+   const nombre=String(f.nl_nombre||'').trim();if(!nombre){st.textContent='Ponle nombre al préstamo (contraparte).';return;}
+   const day=String(next.date||'').slice(0,10),prev=/^\d{4}-\d{2}-\d{2}$/.test(day)?new Date(Date.parse(day)-864e5).toISOString().slice(0,10):new Date().toISOString().slice(0,10);
+   btn.disabled=true;st.textContent='Creando préstamo…';
+   try{const loan=await config.createLoan({nombre,sentido:f.nl_sentido,saldo_inicial:0,fecha_saldo:prev,fecha_vencimiento:f.nl_vence||''});
+    if(!loans.some(l=>String(l.prestamo_id)===String(loan.prestamo_id)))loans.push({prestamo_id:loan.prestamo_id,nombre:loan.nombre,sentido:loan.sentido});
+    config.loans=loans;f.prestamoId=String(loan.prestamo_id);}
+   catch(err){st.textContent=err.message;btn.disabled=false;return;}}
+  ['nl_nombre','nl_sentido','nl_vence'].forEach(k=>delete f[k]);
   d.close();if(onDone)onDone(f);else persist(el,{...next,...f});};
 }
 // Editar todo lo editable: lo ingresado por personas entero; lo del banco / Mercado Pago solo ingreso-egreso, concepto y auto.
