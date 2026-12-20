@@ -73,6 +73,8 @@ function removeMovement(id){if(s)s.movements=s.movements.filter(m=>m.id!==id);}
 const accountsInfo=()=>config?.accountsInfo?config.accountsInfo():[];
 const carLabel=v=>[v.patente||'Sin patente',v.modelo].filter(Boolean).join(' · ');
 function carIndex(){const seen={},map=new Map();s.inventory.forEach(v=>{let l=carLabel(v);if(seen[l])l+=' #'+v.id;seen[l]=1;map.set(l,v);});return map;}
+// Acepta la etiqueta de la lista, la patente sola (con o sin guion/espacios) o un texto que identifique un único auto.
+function carFind(text){const t=String(text||'').trim();if(!t)return null;const idx=carIndex();if(idx.has(t))return idx.get(t);const n=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const k=n(t.split('·')[0]);if(k.length>=5){const by=s.inventory.filter(v=>n(v.patente)===k);if(by.length===1)return by[0];}const low=t.toLowerCase(),hits=[...idx.entries()].filter(([l])=>l.toLowerCase().includes(low));return hits.length===1?hits[0][1]:null;}
 function markup(m){mode=m==='hist'?'hist':'nueva';if(s){s.sel.clear();s.bulk={concept:'',car:''};}return '<section id="oc-caja-nueva" class="oc-card"></section>';}
 function mount(parent){const el=parent.querySelector('#oc-caja-nueva');if(el&&s){draw(el);if(mode==='nueva')autoMatch(el);}}
 function conceptsFor(m){return s.concepts.filter(c=>m.direction===ENT?['INGRESO','TRANSFERENCIA','APORTE_CAPITAL','PRESTAMO'].includes(c.nature):m.direction===SAL?c.nature!=='INGRESO':true);}
@@ -168,7 +170,7 @@ function bulkBar(){
 }
 async function bulkApply(el){
  const c=s.concepts.find(x=>x.id===s.bulk.concept);if(!c||s.busy)return;
- let v=null;if(c.vehicleOperation&&s.bulk.car.trim()){v=carIndex().get(s.bulk.car.trim());if(!v){s.message='Elige un auto de la lista (patente, marca o modelo).';draw(el);return;}}
+ let v=null;if(c.vehicleOperation&&s.bulk.car.trim()){v=carFind(s.bulk.car);if(!v){s.message='Elige un auto de la lista (patente, marca o modelo).';draw(el);return;}}
  const ids=[...s.sel];s.busy=true;let n=0;
  for(const id of ids){const m=s.movements.find(x=>x.id===id);if(!m)continue;s.message=`Asignando ${n+1} de ${ids.length}…`;draw(el);
   try{const next=root.OCCaja.classify(m,c,v?String(v.id):(m.classification?.vehicleId||null),s.inventory.map(x=>({...x,id:x.id})));
@@ -232,7 +234,14 @@ async function persist(el,next){
  const undo=config.applyLocal?config.applyLocal(next):()=>{};
  replace({...next,saving:true});draw(el);
  try{const saved=await config.saveMovement(next);replace({...(saved||next),saving:false});s.editing='';s.message='Guardado.';s.err='';}
- catch(e){undo();replace(prev);s.message=e.message;s.err=e.message;}
+ catch(e){
+  // Si el movimiento cambió entre medio (otra pestaña, división, confirmación), se recarga y se reintenta una vez con la misma asignación.
+  if(/cambi[oó]/i.test(String(e.message))&&config.reloadMovements){try{
+   s.movements=await config.reloadMovements();const fresh=s.movements.find(x=>x.id===next.id);
+   if(fresh){const retry={...fresh,classification:next.classification,status:next.status,activityId:next.activityId,forecastId:next.forecastId,prestamoId:next.prestamoId,loanComponent:next.loanComponent,socio:next.socio,...(next.directionInferred?{direction:next.direction,directionInferred:true}:{})};
+    const saved=await config.saveMovement(retry);replace({...(saved||retry),saving:false});s.editing='';s.message='Guardado.';s.err='';draw(el);return;}
+  }catch(e2){e=e2;}}
+  undo();replace(prev);s.message=e.message;s.err=e.message;}
  draw(el);
 }
 async function run(el,m,fn){
@@ -271,7 +280,7 @@ function wire(el){
    persist(el,next);}catch(e){s.message=e.message;draw(el);}
  });
  el.querySelectorAll('[data-car]').forEach(b=>b.onchange=()=>{
-  const v=carIndex().get(b.value.trim());if(!v){s.message='Elige un auto de la lista (patente, marca o modelo).';draw(el);return;}
+  const v=carFind(b.value);if(!v){s.message='Elige un auto de la lista (patente, marca o modelo).';draw(el);return;}
   const m=s.movements.find(x=>x.id===b.dataset.car);try{persist(el,root.OCCaja.assignVehicle(m,v.id,s.inventory));}catch(e){s.message=e.message;draw(el);}
  });
  el.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{s.editing=b.dataset.edit;draw(el);});
@@ -381,7 +390,7 @@ function editDialog(el,m){
  d.querySelector('form').onsubmit=async e=>{
   e.preventDefault();const st=d.querySelector('[role=status]'),f=Object.fromEntries(new FormData(e.target)),btn=d.querySelector('[type=submit]');
   if(!f.direction){st.textContent='Indica si fue ingreso o egreso.';return;}
-  const carTxt=String(f.car||'').trim(),v=carTxt?carIndex().get(carTxt):null;
+  const carTxt=String(f.car||'').trim(),v=carTxt?carFind(carTxt):null;
   if(carTxt&&!v){st.textContent='Elige un auto de la lista (patente, marca o modelo).';return;}
   btn.disabled=true;st.textContent='Guardando…';
   try{const next=await config.editMovement(m,{date:f.date,amount:f.amount===undefined?undefined:Number(f.amount),accountId:f.accountId,description:f.description,direction:f.direction,conceptId:f.conceptId,vehicleId:v?String(v.id):''});
@@ -405,7 +414,7 @@ function quickDialog(el,m){
  document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();d.querySelector('#cn-cancel').onclick=()=>d.close();
  d.querySelector('form').onsubmit=async e=>{
   e.preventDefault();const st=d.querySelector('[role=status]'),f=Object.fromEntries(new FormData(e.target)),btn=d.querySelector('[type=submit]');
-  const carTxt=String(f.car||'').trim(),v=carTxt?carIndex().get(carTxt):null;
+  const carTxt=String(f.car||'').trim(),v=carTxt?carFind(carTxt):null;
   if(carTxt&&!v){st.textContent='Elige un auto de la lista (patente, marca o modelo).';return;}
   btn.disabled=true;st.textContent='Guardando…';
   try{const next=await config.quickEdit(m,{date:f.date,amount:Number(f.amount),direction:f.direction,accountId:f.accountId,conceptId:f.conceptId,vehicleId:v?String(v.id):'',note:f.note});

@@ -34,6 +34,7 @@ function migrarSistemaDefinitivo(){
 function actualizarReportesSistema(){
  const lock=LockService.getScriptLock();if(!lock.tryLock(15000))throw Error('Otro proceso está en curso.');
  try {
+  try{if(typeof ocAutoTransfers_==='function')ocAutoTransfers_();}catch(e){}
   const d=osData_({manage:true,role:'administrador'}),r=d.report,b=SpreadsheetApp.openById(ocProperty_('OC_REPORTES_ID'));
   const summary=osEnsure_(b,'RESUMEN',['fecha','indicador','valor','observacion']);
   const rows=[['Caja',r.cash],['Stock propio al costo',r.stock],['Cuotas por cobrar',r.receivable],['Deudas',r.debt],['Patrimonio estimado',r.patrimony],['Costos fijos mensuales',r.fixedMonthly]].map(x=>[r.today,x[0],x[1]===null?'':x[1],r.issues.join(' ')]);

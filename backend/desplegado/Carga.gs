@@ -476,13 +476,13 @@ function osMpSync_(p,actor){
  if(!actor||!actor.manage)throw Error('Acceso restringido.');
  const out=p&&p.fase==='revisar'?osMpCheck_():osMpStart_();
  if(!out.saldoMercadoPago){try{const b=JSON.parse(osMpProp_('OC_MP_BALANCE')||'null');if(b&&b.saldo!==undefined)out.saldoMercadoPago=b;}catch(e){}}
- if(out.fase==='listo')osMpSet_('OC_MP_LAST_SYNC',new Date().toISOString());
+ if(out.fase==='listo'){osMpSet_('OC_MP_LAST_SYNC',new Date().toISOString());try{if(typeof ocAutoTransfers_==='function')out.transferencias=ocAutoTransfers_(actor).marcados;}catch(e){}}
  out.at=new Date().toISOString();return out;
 }
 // Disparador por hora: hace las dos fases en una sola ejecución (espera el reporte hasta ~4 minutos).
 function sincronizarMercadoPagoAuto(){
  const lock=LockService.getScriptLock();if(!lock.tryLock(20000))return;
- try{let r=osMpStart_();for(let i=0;i<12&&r.fase==='reporte_pendiente';i++){Utilities.sleep(20000);r=osMpCheck_();}return r;}finally{lock.releaseLock();}
+ try{let r=osMpStart_();for(let i=0;i<12&&r.fase==='reporte_pendiente';i++){Utilities.sleep(20000);r=osMpCheck_();}try{if(typeof ocAutoTransfers_==='function')ocAutoTransfers_();}catch(e){}return r;}finally{lock.releaseLock();}
 }
 function activarSyncMercadoPago(){
  ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='sincronizarMercadoPagoAuto').forEach(t=>ScriptApp.deleteTrigger(t));
@@ -903,6 +903,8 @@ function ocCartolaExtra_(p,actor){
  if(p.action==='cartolaImport')return ocCartolaImport_(p,actor);
  if(p.action==='cartolaVoid')return ocCartolaVoid_(p,actor);
  if(p.action==='mpActivityImport')return ocMpActivityImport_(p,actor);
+ if(p.action==='autoTransfers'){if(!actor.manage&&!ocIsAdminUser_(actor))throw Error('Acceso restringido.');return ocAutoTransfers_(actor);}
+ if(p.action==='mergeVehicle')return ocMergeVehicle_(p,actor);
  return undefined;
 }
 function ocCartolaFingerprint_(accountId,r){return ['CARTOLA',accountId,r.date,r.direction,r.amount,r.balance,r.doc||''].join('|');}
@@ -948,7 +950,8 @@ function ocCartolaImport_(p,actor){
   fin.sheet.getRange(fin.sheet.getLastRow()+1,1,values.length,fin.headers.length).setValues(values);SpreadsheetApp.flush();
  }
  if(typeof osAudit_==='function')osAudit_(actor,'IMPORTAR_CARTOLA','MOVIMIENTOS_BANCARIOS',batch,{cuenta:acc,formato:format,nuevos:fresh.length,ya_estaban:skipped,saldo_final:rows[rows.length-1].balance});
- return {batch:batch,saved:fresh.map(ocCartolaSlim_),skipped:skipped};
+ let transfers=0;if(fresh.length){try{transfers=ocAutoTransfers_(actor).marcados;}catch(e){}}
+ return {batch:batch,saved:fresh.map(ocCartolaSlim_),skipped:skipped,transfers:transfers};
 }
 // ---- Mercado Pago · «Actividad» pegada desde la web ----
 // No trae saldo ni número de operación: se cruza contra lo que ya está en la cuenta (API o pegado antes) por sentido + monto,
@@ -1001,7 +1004,8 @@ function ocMpActivityImport_(p,actor){
   SpreadsheetApp.flush();
  }
  if(typeof osAudit_==='function')osAudit_(actor,'IMPORTAR_MP_ACTIVIDAD','MOVIMIENTOS_BANCARIOS',batch,{cuenta:acc,nuevos:fresh.length,ya_estaban:skipped});
- return {batch:batch,saved:fresh.map(ocCartolaSlim_),skipped:skipped};
+ let transfers=0;if(fresh.length){try{transfers=ocAutoTransfers_(actor).marcados;}catch(e){}}
+ return {batch:batch,saved:fresh.map(ocCartolaSlim_),skipped:skipped,transfers:transfers};
 }
 function ocCartolaSlim_(r){const o=ocSlimMov_(r);if(typeof o.referencia==='string')o.referencia=o.referencia.replace(/^'/,'');['saldo_cartola','lote_importacion_id','hash_origen'].forEach(k=>{if(r[k]!==undefined)o[k]=r[k];});return o;}
 // Deshace una importación completa (lote). Si alguna línea se dividió, primero hay que unir la división.
@@ -1827,4 +1831,48 @@ function osOficial_(opt){
  props.setProperty('OC_WEB_LAST_SYNC',now);props.setProperty('OC_CLAXO_LAST_SYNC',now); // la web muestra esta fecha como «última sincronización»
  if(typeof osAudit_==='function')osAudit_({id:'SISTEMA_WEB'},'SYNC_WEB','VEHICULOS','oportunicars.cl',{publicados:raw.length,leidos:cars.length,nuevos:plan.filter(p=>p.ficha==='NUEVA').length,retirados:retirados,fallas:fallas});
  return {fuente:'oportunicars.cl',total:cars.length,added:plan.filter(p=>p.ficha==='NUEVA').length,updated:plan.filter(p=>p.ficha!=='NUEVA').length,retirados:retirados,fallas:fallas,at:now};
+}
+
+// ---- Transferencias entre cuentas propias: se detectan solas ----
+// Regla: la contraparte del movimiento es Oportuni Cars (nombre o RUT 78.331.651-K), sin contar el «desde OPORTUNI CARS SPA, 078331651K»
+// que BICE pone como origen en todas las transferencias salientes. Si se encuentra, también se marca su contraparte en la otra cuenta
+// propia (mismo monto, sentido contrario, ±3 días, sin concepto). Solo toca movimientos sin concepto; nunca reclasifica lo ya asignado.
+function ocOwnTransferText_(d){const s=String(d||'').replace(/desde\s+OPORTUNI\s+CARS\s+SPA\.?,?\s*0?78\.?331\.?651-?K/ig,' ');return /oportuni\s*cars|78\.?331\.?651-?k/i.test(s);}
+function ocAutoTransfers_(actor){
+ actor=actor||{id:'SISTEMA_TRANSFERENCIAS'};
+ const cs=ocTable_('OC_MAESTROS_ID','CONCEPTOS_CAJA').rows.filter(c=>c.concepto_id==='TRANSFERENCIA'&&c.habilitado==='SI');if(cs.length!==1)return {marcados:0,ids:[]};
+ const c=ocConcept_(cs[0]),fin=ocTable_('OC_FINANZAS_ID','MOVIMIENTOS_BANCARIOS');
+ const day=r=>Date.parse(osDate_(osClean_(r).fecha_operacion)||'');
+ const free=fin.rows.filter(r=>ocProd_(r)&&!String(r.concepto_id||'').trim()&&['ENTRADA','SALIDA'].indexOf(r.direccion)>=0&&Number(r.monto)>0);
+ const mark={},seeds=free.filter(r=>ocOwnTransferText_(r.descripcion));
+ seeds.forEach(r=>{mark[r.movimiento_id]=r;});
+ seeds.forEach(a=>{const da=day(a);const b=free.find(x=>!mark[x.movimiento_id]&&x.cuenta_id!==a.cuenta_id&&x.direccion!==a.direccion&&Number(x.monto)===Number(a.monto)&&Math.abs(day(x)-da)<=3*864e5);if(b)mark[b.movimiento_id]=b;});
+ const ids=Object.keys(mark);
+ ids.forEach(id=>{const r=mark[id];ocPatchRow_(fin,r._row,ocBump_(r,actor,{concepto_id:c.id,concepto_nombre:c.name,concepto_version:c.version,categoria:c.category,naturaleza:c.nature,tipo_costo:c.cost,recurrente:c.recurring?'SI':'NO',operacion_auto:'',vehiculo_id:'',estado_clasificacion:'CLASIFICADO'}));});
+ if(ids.length&&typeof osAudit_==='function')osAudit_(actor,'TRANSFERENCIA_AUTOMATICA','MOVIMIENTOS_BANCARIOS',ids.join(',').slice(0,900),{marcados:ids.length});
+ return {marcados:ids.length,ids:ids};
+}
+function detectarTransferenciasPropias(){const r=ocAutoTransfers_();console.log(JSON.stringify(r));return r;}
+
+// ---- Fusionar un auto duplicado (misma patente dos veces) ----
+// Pasa ficha, movimientos, actividades y proyecciones de «from» a «to», completa en «to» los datos vacíos y anula «from».
+function ocMergeVehicle_(p,actor){
+ if(!actor||!actor.manage)throw Error('Solo Gerencia o Administración fusiona autos.');
+ const from=String(p.from||''),to=String(p.to||'');if(!from||!to||from===to)throw Error('Indica los dos autos distintos.');
+ const V=ocTable_('OC_MAESTROS_ID','VEHICULOS'),vf=V.rows.filter(r=>ocProd_(r)&&String(r.vehiculo_id)===from),vt=V.rows.filter(r=>ocProd_(r)&&String(r.vehiculo_id)===to);
+ if(vf.length!==1||vt.length!==1)throw Error('Auto no encontrado.');
+ const n=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(n(vf[0].patente)&&n(vt[0].patente)&&n(vf[0].patente)!==n(vt[0].patente))throw Error('Las patentes no coinciden.');
+ const out={fichas:0,movimientos:0,actividades:0,proyecciones:0};
+ const O=osTable_('AUTOS_OPERACION'),of=O.rows.filter(r=>ocProd_(r)&&String(r.vehiculo_id)===from),ot=O.rows.filter(r=>ocProd_(r)&&String(r.vehiculo_id)===to);
+ if(of.length&&ot.length)throw Error('Los dos autos tienen ficha; corrige una a mano antes de fusionar.');
+ of.forEach(r=>{ocPatchRow_(O,r._row,ocBump_(r,actor,{vehiculo_id:to}));out.fichas++;});
+ const move=(t,key)=>{t.rows.filter(r=>ocProd_(r)&&String(r.vehiculo_id)===from).forEach(r=>{ocPatchRow_(t,r._row,ocBump_(r,actor,{vehiculo_id:to}));out[key]++;});};
+ move(ocTable_('OC_FINANZAS_ID','MOVIMIENTOS_BANCARIOS'),'movimientos');
+ try{move(osTable_('ACTIVIDADES_AUTOS'),'actividades');}catch(e){}
+ try{move(osTable_('PROYECCIONES'),'proyecciones');}catch(e){}
+ const fill={};['patente','vin','marca','modelo','version_vehiculo','anio','kilometraje','color'].forEach(k=>{if((vt[0][k]===''||vt[0][k]===null||vt[0][k]===undefined)&&vf[0][k]!==''&&vf[0][k]!==null&&vf[0][k]!==undefined)fill[k]=vf[0][k];});
+ if(Object.keys(fill).length)ocPatchRow_(V,vt[0]._row,ocBump_(vt[0],actor,fill));
+ ocPatchRow_(V,vf[0]._row,ocBump_(vf[0],actor,{estado_registro:'ANULADO'}));
+ if(typeof osAudit_==='function')osAudit_(actor,'FUSIONAR_AUTO','VEHICULOS',from+'>'+to,out);
+ return Object.assign(out,{from:from,to:to});
 }

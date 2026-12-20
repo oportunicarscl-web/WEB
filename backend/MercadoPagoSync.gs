@@ -178,13 +178,13 @@ function osMpSync_(p,actor){
  if(!actor||!actor.manage)throw Error('Acceso restringido.');
  const out=p&&p.fase==='revisar'?osMpCheck_():osMpStart_();
  if(!out.saldoMercadoPago){try{const b=JSON.parse(osMpProp_('OC_MP_BALANCE')||'null');if(b&&b.saldo!==undefined)out.saldoMercadoPago=b;}catch(e){}}
- if(out.fase==='listo')osMpSet_('OC_MP_LAST_SYNC',new Date().toISOString());
+ if(out.fase==='listo'){osMpSet_('OC_MP_LAST_SYNC',new Date().toISOString());try{if(typeof ocAutoTransfers_==='function')out.transferencias=ocAutoTransfers_(actor).marcados;}catch(e){}}
  out.at=new Date().toISOString();return out;
 }
 // Disparador programado (9, 13 y 18 h): hace las dos fases en una sola ejecución (espera el reporte hasta ~4 minutos).
 function sincronizarMercadoPagoAuto(){
  const lock=LockService.getScriptLock();if(!lock.tryLock(20000))return;
- try{let r=osMpStart_();for(let i=0;i<12&&r.fase==='reporte_pendiente';i++){Utilities.sleep(20000);r=osMpCheck_();}return r;}finally{lock.releaseLock();}
+ try{let r=osMpStart_();for(let i=0;i<12&&r.fase==='reporte_pendiente';i++){Utilities.sleep(20000);r=osMpCheck_();}try{if(typeof ocAutoTransfers_==='function')ocAutoTransfers_();}catch(e){}return r;}finally{lock.releaseLock();}
 }
 // Sincronización automática a las 9:00, 13:00 y 18:00 (hora del proyecto). Ejecutar una vez desde el editor; reemplaza disparadores anteriores de este sync.
 function activarSyncMercadoPago(){
