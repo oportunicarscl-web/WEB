@@ -49,7 +49,7 @@ function reset(){s=null;config=null;document.querySelectorAll('[data-caja-dialog
 function setup(options={}){
  config=options;config.canManageConcepts=options.preview||options.canManageConcepts===true;key='oc-conceptos-v1-'+(options.preview?'preview':options.userId||'local');
  let concepts=defaults.map(c=>({...c}));try{const data=JSON.parse(localStorage.getItem(key));if(Array.isArray(data)&&data.length)concepts=data.map(c=>validate(c,data));}catch{}
- s={concepts:options.concepts||concepts,inventory:options.inventory||[],movements:options.movements||[],vehicleChoices:{},limit:60,tab:'movimientos',filter:'',account:'',message:'',busy:false};
+ s={concepts:options.concepts||concepts,get inventory(){return typeof options.inventoryFn==='function'?options.inventoryFn():(options.inventory||[]);},set inventory(v){if(typeof options.inventoryFn!=='function')options.inventory=v;},movements:options.movements||[],vehicleChoices:{},limit:60,tab:'movimientos',filter:'',account:'',message:'',busy:false};
 }
 function markup(){return '<section id="oc-caja" class="oc-card"></section>';}
 function mount(parent){const el=parent.querySelector('#oc-caja');if(el&&s)draw(el);}

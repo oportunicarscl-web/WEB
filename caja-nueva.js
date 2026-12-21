@@ -63,7 +63,7 @@ let s,config,start,matched=false,mode='nueva';
 function reset(){s=null;config=null;matched=false;document.querySelectorAll('[data-cn-dialog]').forEach(d=>d.remove());}
 function setup(options={}){
  config=options;start=options.cashStart||'2026-10-15';matched=false;
- s={movements:(options.movements||[]).slice(),concepts:options.concepts||[],inventory:options.inventory||[],tab:{nueva:'',hist:''},off:new Set(),sel:new Set(),bulk:{concept:'',car:''},editing:'',message:'',busy:false,checks:{},limit:80};
+ s={movements:(options.movements||[]).slice(),concepts:options.concepts||[],get inventory(){return typeof options.inventoryFn==='function'?options.inventoryFn():(options.inventory||[]);},tab:{nueva:'',hist:''},off:new Set(),sel:new Set(),bulk:{concept:'',car:''},editing:'',message:'',busy:false,checks:{},limit:80};
 }
 const snapshot=()=>s?{movements:s.movements,concepts:s.concepts}:null;
 function replaceMovements(list){if(s)s.movements=list;}

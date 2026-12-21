@@ -105,7 +105,7 @@
   const loaded=await call('load');                       // ← la única consulta grande
   if(loaded.profile.id!==user.id)throw Error('La identidad de la sesión no coincide.');
   const store=createStore(call,loaded),st=store.state();
-  return {profile:loaded.profile,system:{connected:true,store,call,canManage:loaded.profile.manage},caja:{connected:true,canManageConcepts:loaded.profile.manage,concepts:loaded.concepts,inventory:store.inventoryForCaja(),movements:store.movementsForCaja(),activities:st.activities,forecasts:st.links.forecasts,loans:st.links.loans,
+  return {profile:loaded.profile,system:{connected:true,store,call,canManage:loaded.profile.manage},caja:{connected:true,canManageConcepts:loaded.profile.manage,concepts:loaded.concepts,inventory:store.inventoryForCaja(),inventoryFn:()=>store.inventoryForCaja(),movements:store.movementsForCaja(),activities:st.activities,forecasts:st.links.forecasts,loans:st.links.loans,
    async saveConcept(concept){return call('concept',{concept});},
    async createLoan(rec){const id='PREST-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);return store.save('PRESTAMOS',{prestamo_id:id,...rec},id,0);},
    async saveMovement(m){let version=m.version;if(m.directionInferred&&['ENTRADA','SALIDA'].includes(m.direction)){const d=await call('setDirection',{id:m.id,direction:m.direction,expectedVersion:version});version=Number(d.version||version+1);}

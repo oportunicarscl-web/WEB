@@ -43,7 +43,7 @@ function setup(options={}){config=options;s={tab:'uno',message:'',busy:false,par
 function markup(){return '<section id="oc-admin" class="oc-card"></section>';}
 function mount(parent){const el=parent.querySelector('#oc-admin');if(el&&s)draw(el);}
 function carLabel(v){return [v.patente||'Sin patente',v.modelo].filter(Boolean).join(' · ');}
-function carMap(){const seen={},m=new Map();(config.inventory||[]).forEach(v=>{let l=carLabel(v);if(seen[l])l+=' #'+v.id;seen[l]=1;m.set(l,v);});return m;}
+function carMap(){const seen={},m=new Map();(typeof config.inventoryFn==='function'?config.inventoryFn():(config.inventory||[])).forEach(v=>{let l=carLabel(v);if(seen[l])l+=' #'+v.id;seen[l]=1;m.set(l,v);});return m;}
 function accounts(){return config?.accountsInfo?config.accountsInfo():[];}
 function accountSelect(){const a=accounts();if(!s.account&&a[0])s.account=a[0].id;return `<label>Cuenta<select id="ad-account">${a.map(x=>`<option value="${esc(x.id)}" ${x.id===s.account?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`;}
 function conceptOptions(){return `<option value="">Concepto por asignar</option>`+(config.concepts||[]).map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');}
