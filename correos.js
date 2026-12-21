@@ -25,6 +25,7 @@ function status(){
  return '<div class="ml-status">'+
   '<div><small>Envío automático</small><b>'+chip(c.enabled&&d.trigger,'Activo',c.enabled?'Activo · falta programar':'Pausado')+'</b></div>'+
   '<div><small>Próximo envío</small><b>'+esc(s.dirty?'Guarda para recalcular':next)+'</b></div>'+
+  '<div><small>Próximo mensual</small><b>'+esc(s.dirty?'Guarda para recalcular':d.nextMensual?d.nextMensual.label:c.mensual&&c.mensual.enabled?'—':'Pausado')+'</b></div>'+
   '<div><small>Destinatarios activos</small><b>'+c.recipients.filter(r=>r.active).length+'</b></div>'+
   '<div><small>Último envío</small><b>'+(d.log&&d.log[0]?fmtAt(d.log[0].at)+' '+(d.log[0].ok?'✓':'✗'):'Nunca')+'</b></div>'+
   '<div><small>Remitente</small><b>'+esc(d.sender||'Cuenta de Google del sistema')+'</b></div></div>';
@@ -47,7 +48,10 @@ function form(){
   '<label class="ml-block">Tasa anual de costo de capital (%)<input id="ml-rate" type="number" min="0" max="100" step="0.5" value="'+esc(c.capitalRate)+'"><small class="ml-hint">Se cobra sobre la compra de cada auto propio por los días en stock. Se usa en «Utilidad después de capital» y en las alertas de precio. 0 = no considerar.</small></label>'+
   '<label class="ml-block">Mensaje al inicio (opcional)<textarea id="ml-note" rows="2" maxlength="600" placeholder="Ej.: Esta semana cerramos dos ventas importantes.">'+esc(c.note)+'</textarea></label>'+
   '<fieldset class="ml-sections"><legend>Secciones</legend>'+k.SECTIONS.map(([key,label])=>'<label><input type="checkbox" data-ml-sec="'+key+'" '+(c.sections[key]!==false?'checked':'')+'> '+esc(label)+'</label>').join('')+'<small>Los números del período (KPI) siempre van.</small></fieldset>'+
-  '<div class="ml-actions"><button id="ml-save" class="ml-primary" '+(s.busy?'disabled':'')+'>'+(s.dirty?'Guardar cambios':'Guardado')+'</button><button id="ml-test" '+(s.busy?'disabled':'')+'>Enviar prueba a mí</button><button id="ml-all" '+(s.busy||s.dirty?'disabled':'')+' title="'+(s.dirty?'Guarda primero':'')+'">Enviar ahora a destinatarios</button></div>'+
+  '<h3>Informe mensual</h3><label class="ml-switch"><input type="checkbox" id="ml-m-enabled" '+(c.mensual&&c.mensual.enabled?'checked':'')+'> <span>Enviar el cierre mensual automáticamente</span></label>'+
+  '<label class="ml-block">Asunto del mensual<input id="ml-m-subject" value="'+esc((c.mensual&&c.mensual.subject)||'')+'" maxlength="120"></label>'+
+  '<p class="ml-hint">Sale el primer lunes de cada mes a la misma hora y a los mismos destinatarios, con el cierre del mes anterior: resultado operativo vs mes anterior, flujos, gastos, stock y tendencia de 12 meses.</p>'+
+  '<div class="ml-actions"><button id="ml-save" class="ml-primary" '+(s.busy?'disabled':'')+'>'+(s.dirty?'Guardar cambios':'Guardado')+'</button><button id="ml-test" '+(s.busy?'disabled':'')+'>Prueba semanal a mí</button><button id="ml-test-m" '+(s.busy?'disabled':'')+'>Prueba mensual a mí</button><button id="ml-all" '+(s.busy||s.dirty?'disabled':'')+' title="'+(s.dirty?'Guarda primero':'')+'">Enviar ahora a destinatarios</button></div>'+
   (s.message?'<p role="status" class="ml-msg '+(s.tone?'ml-'+s.tone:'')+'">'+esc(s.message)+'</p>':'')+'</section>';
 }
 // Canal de envío y su puesta en marcha (onboarding) sin salir de Correos.
@@ -87,9 +91,9 @@ function channel(){
 }
 function history(){
  const log=(s.data&&s.data.log)||[];
- const kind={AUTO:'Programado',MANUAL:'Manual',PRUEBA:'Prueba'};
+ const kind={AUTO:'Programado',MANUAL:'Manual',PRUEBA:'Prueba'},tipo=e=>e.tipo==='MENSUAL'?' · mensual':' · semanal';
  return '<section class="oc-card ml-card"><h2>Historial de envíos</h2>'+(!log.length?'<p class="lq-empty">Todavía no se ha enviado ningún correo.</p>':
-  '<div class="oc-table-scroll"><table class="lq-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Destinatarios</th><th>Estado</th></tr></thead><tbody>'+log.map(e=>'<tr><td>'+fmtAt(e.at)+'</td><td>'+esc(kind[e.kind]||e.kind)+'</td><td>'+esc((e.to||[]).join(', '))+'</td><td>'+(e.state==='EN_COLA'?'<span class="oc-chip oc-chip-warn">En cola</span><small>Sale por Gmail en los próximos 15 min</small>':e.ok?'<span class="oc-chip oc-chip-ok">Enviado</span>':'<span class="oc-chip oc-chip-bad">Error</span><small>'+esc(e.error)+'</small>')+'</td></tr>').join('')+'</tbody></table></div>')+'</section>';
+  '<div class="oc-table-scroll"><table class="lq-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Destinatarios</th><th>Estado</th></tr></thead><tbody>'+log.map(e=>'<tr><td>'+fmtAt(e.at)+'</td><td>'+esc((kind[e.kind]||e.kind)+tipo(e))+'</td><td>'+esc((e.to||[]).join(', '))+'</td><td>'+(e.state==='EN_COLA'?'<span class="oc-chip oc-chip-warn">En cola</span><small>Sale por Gmail en los próximos 15 min</small>':e.ok?'<span class="oc-chip oc-chip-ok">Enviado</span>':'<span class="oc-chip oc-chip-bad">Error</span><small>'+esc(e.error)+'</small>')+'</td></tr>').join('')+'</tbody></table></div>')+'</section>';
 }
 // Vista previa: mismo motor y mismos datos que el envío (cargados al iniciar sesión).
 function previewHtml(){
@@ -97,12 +101,13 @@ function previewHtml(){
   const st=config.store&&config.store.state&&config.store.state();if(!st||!st.raw)return {error:'Los datos aún no están cargados.'};
   const today=config.store.today?config.store.today():new Date().toISOString().slice(0,10);
   const draft=Object.assign(clone(s.draft),{enabled:false});
+  if(s.vista==='MENSUAL'&&root.OCInformes){const sub=(draft.mensual&&draft.mensual.subject)||'Oportunicars · Cierre mensual',R=root.OCInformes.computeMensual(st.raw,K().mesCerrado(today),today,{umbrales:{tasaCapital:draft.capitalRate}},null);return {html:root.OCInformes.renderMensual(R,{subject:sub,note:draft.note}),subject:sub+' · '+R.label};}
   if(draft.formato!=='1'&&root.OCInformes){const R=root.OCInformes.computeSemanal(st.raw,today,{umbrales:{tasaCapital:draft.capitalRate}},null);return {html:root.OCInformes.renderSemanal(R,{subject:draft.subject,note:draft.note}),subject:draft.subject+' · '+R.label.replace(/^Semana/,'semana')};}
   const m=K().build(st.raw,today,draft);return {html:m.html,subject:m.subject};
  }catch(e){return {error:e.message};}
 }
 function preview(){
- return '<section class="oc-card ml-card ml-preview"><div class="ml-preview-head"><div><p class="oc-eyebrow">VISTA PREVIA · ASÍ LLEGARÁ HOY</p><h2 id="ml-subj"></h2></div></div><iframe id="ml-frame" title="Vista previa del correo" sandbox="allow-same-origin allow-popups"></iframe></section>';
+ return '<section class="oc-card ml-card ml-preview"><div class="ml-preview-head"><div><p class="oc-eyebrow">VISTA PREVIA · ASÍ LLEGARÍA HOY</p><h2 id="ml-subj"></h2></div><div class="ml-actions"><button type="button" data-ml-vista="SEMANAL"'+(s.vista!=='MENSUAL'?' class="ml-primary"':'')+'>Semanal</button><button type="button" data-ml-vista="MENSUAL"'+(s.vista==='MENSUAL'?' class="ml-primary"':'')+'>Mensual</button></div></div><iframe id="ml-frame" title="Vista previa del correo" sandbox="allow-same-origin allow-popups"></iframe></section>';
 }
 function paintPreview(el){
  const p=previewHtml(),f=el.querySelector('#ml-frame'),h=el.querySelector('#ml-subj');if(!f)return;
@@ -150,6 +155,10 @@ function wire(el){
  el.querySelectorAll('[data-ml-sec]').forEach(i=>i.onchange=()=>{c.sections[i.dataset.mlSec]=i.checked;changed(el,false);});
  $('#ml-save').onclick=()=>{if(!s.dirty)return;c.recipients=c.recipients.filter(r=>String(r.email||'').trim()||String(r.name||'').trim());const v=validDraft();if(!v){draw(el);return;}
   run(el,'mailSave',{config:v,expectedVersion:Number(s.data&&s.data.config&&s.data.config.version||0)},'Configuración guardada.');};
+ $('#ml-m-enabled').onchange=e=>{c.mensual=Object.assign({},c.mensual,{enabled:e.target.checked});changed(el,true);};
+ $('#ml-m-subject').oninput=e=>{c.mensual=Object.assign({},c.mensual,{subject:e.target.value});changed(el,false);};
+ el.querySelectorAll('[data-ml-vista]').forEach(b=>b.onclick=()=>{s.vista=b.dataset.mlVista;draw(el);});
+ $('#ml-test-m').onclick=()=>{const v=validDraft();if(!v){draw(el);return;}run(el,'mailSend',{to:'me',config:v,tipo:'MENSUAL'},'Prueba mensual enviada a '+((s.data&&s.data.me)||'tu correo')+'.');};
  $('#ml-test').onclick=()=>{const v=validDraft();if(!v){draw(el);return;}run(el,'mailSend',{to:'me',config:v},'Prueba enviada a '+((s.data&&s.data.me)||'tu correo')+'.');};
  el.querySelectorAll('[name="ml-channel"]').forEach(r=>r.onchange=()=>{c.channel=r.value;changed(el,true);});
  const on=(q,f)=>{const b=el.querySelector(q);if(b)b.onclick=f;};

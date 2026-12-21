@@ -6,7 +6,7 @@
 // Onboarding desde la web: «Autorizar Gmail» usa el enlace de autorización del script; Lark usa OAuth y vuelve a doGet.
 // En Supabase (desde dic-2026) MailApp deja el correo en cola (app.correos_salida) y lo envía Apps Script con Gmail
 // (RespaldoSupabase.gs › enviarCorreosSupabase). El historial muestra «En cola» hasta que Apps Script informa el resultado.
-const OC_MAIL_CONFIG='OC_MAIL_CONFIG',OC_MAIL_LAST='OC_MAIL_LAST',OC_MAIL_LOG='OC_MAIL_LOG',OC_MAIL_HANDLER='enviarCorreosProgramados';
+const OC_MAIL_CONFIG='OC_MAIL_CONFIG',OC_MAIL_LAST='OC_MAIL_LAST',OC_MAIL_LAST_M='OC_MAIL_LAST_MENSUAL',OC_MAIL_LOG='OC_MAIL_LOG',OC_MAIL_HANDLER='enviarCorreosProgramados';
 const OC_MAIL_TZ='America/Santiago',OC_LARK='OC_LARK_MAIL',OC_LARK_SCOPE='mail:user_mailbox.message:send offline_access';
 
 function ocMailExtra_(p,actor){
@@ -16,18 +16,23 @@ function ocMailExtra_(p,actor){
  if(p.action==='mailLoad')return ocMailState_(actor);
  if(p.action==='mailSave')return ocMailSave_(p,actor);
  if(p.action==='mailSend')return ocMailSendNow_(p,actor);
- if(p.action==='mailPreview'){const m=ocMailBuild_(OCCorreoCore.normalize(Object.assign({},p.config||ocMailConfig_(),{enabled:false})));return {subject:m.subject,html:p.html?m.html:undefined,bytes:m.html.length,text:m.text,period:m.period,alerts:m.alerts||null,cuentas:m.cuentas||null};}
+ if(p.action==='mailPreview'){const m=ocMailBuild_(OCCorreoCore.normalize(Object.assign({},p.config||ocMailConfig_(),{enabled:false})),p.tipo);return {subject:m.subject,html:p.html?m.html:undefined,bytes:m.html.length,text:m.text,period:m.period,alerts:m.alerts||null,cuentas:m.cuentas||null};}
  if(p.action==='mailLarkSave')return ocLarkSave_(p,actor);
  if(p.action==='mailLarkStart')return ocLarkStart_(actor,p);
  if(p.action==='mailLarkDisconnect'){const l=ocLarkGet_();osAudit_(actor,'CORREOS_LARK_DESCONECTAR','PROPIEDADES',OC_LARK,{cuenta:l.account||''});['access','accessExp','refresh','refreshExp','account','connectedAt','refreshedAt'].forEach(k=>delete l[k]);ocLarkPut_(l);return ocMailState_(actor);}
 }
 // ¿Corre en Supabase? (la URL del servicio es la función «sistema» de Supabase).
 // Arma el correo: formato '2' = informe semanal 2.0 (con saldo real de Mercado Pago desde su API y cartola de BICE).
-function ocMailBuild_(cfg){
+// tipo 'MENSUAL' = cierre del mes anterior (informes-core.js › computeMensual).
+function ocMailBuild_(cfg,tipo){
  const loaded=osLoad_({id:'correos',name:'sistema'}),D=OCCorreoCore.prepare(loaded),today=ocToday_();
- if(cfg.formato!=='1'&&typeof OCInformes!=='undefined'){
+ if(tipo==='MENSUAL'||cfg.formato!=='1'&&typeof OCInformes!=='undefined'){
   const refs={},mp=(loaded.accounts||[]).filter(a=>/mercado/i.test(String(a.nombre||'')))[0];
   try{const b=JSON.parse(ocMailProps_().getProperty('OC_MP_BALANCE')||'null');if(mp&&b&&b.saldo!==undefined&&b.saldo!==null)refs[mp.cuenta_id]={saldo:Number(b.saldo),at:String(b.at||''),source:'API Mercado Pago'};}catch(e){}
+  if(tipo==='MENSUAL'){
+   const sub=(cfg.mensual&&cfg.mensual.subject)||'Oportunicars · Cierre mensual',R=OCInformes.computeMensual(D,OCCorreoCore.mesCerrado(today),today,{umbrales:{tasaCapital:cfg.capitalRate}},refs);
+   return {subject:sub+' · '+R.label,html:OCInformes.renderMensual(R,{subject:sub,note:cfg.note}),text:'Cierre de '+R.label+'. Abre el correo en HTML o el panel: https://admin.oportunicars.cl',period:{from:R.from,to:R.to},alerts:[]};
+  }
   const R=OCInformes.computeSemanal(D,today,{umbrales:{tasaCapital:cfg.capitalRate}},refs);
   const html=OCInformes.renderSemanal(R,{subject:cfg.subject,note:cfg.note});
   return {subject:cfg.subject+' · '+R.label.replace(/^Semana/,'semana'),html:html,text:R.label+': '+R.alerts.length+' temas por resolver. Caja '+OCInformes.money(R.cash)+'. Abre el correo en HTML o el panel: https://admin.oportunicars.cl',period:{from:R.from,to:R.to},alerts:R.alerts,cuentas:R.cuentas};
@@ -55,7 +60,8 @@ function ocMailState_(actor){
  try{trigger=ocMailTrigger_();}catch(e){}
  try{quota=MailApp.getRemainingDailyQuota();}catch(e){}
  try{sender=Session.getEffectiveUser().getEmail();}catch(e){}
- return {config:cfg,last:last,log:ocMailJson_(OC_MAIL_LOG,[]),next:OCCorreoCore.nextRun(cfg,now,last),trigger:trigger,quota:quota,sender:sender,me:ocMailActorEmail_(actor),now:now,channels:ocMailChannels_()};
+ const lastM=ocMailJson_(OC_MAIL_LAST_M,null);
+ return {config:cfg,last:last,lastMensual:lastM,nextMensual:OCCorreoCore.nextRunMensual?OCCorreoCore.nextRunMensual(cfg,now,lastM):null,log:ocMailJson_(OC_MAIL_LOG,[]),next:OCCorreoCore.nextRun(cfg,now,last),trigger:trigger,quota:quota,sender:sender,me:ocMailActorEmail_(actor),now:now,channels:ocMailChannels_()};
 }
 function ocMailSave_(p,actor){
  const prior=ocMailConfig_();
@@ -82,14 +88,14 @@ function ocMailSendNow_(p,actor){
   cfg=ocMailConfig_();to=cfg.recipients.filter(r=>r.active).map(r=>r.email);
   if(!to.length)throw Error('No hay destinatarios activos guardados.');
  }else throw Error('Destino inválido.');
- ocMailDeliver_(cfg,to,p.to==='me'?'PRUEBA':'MANUAL',actor.name||actor.id);
+ ocMailDeliver_(cfg,to,p.to==='me'?'PRUEBA':'MANUAL',actor.name||actor.id,p.tipo);
  return ocMailState_(actor);
 }
 // Arma el correo con los datos actuales y lo envía. Registra el resultado (también si falla) y lo relanza.
-function ocMailDeliver_(cfg,to,kind,by){
- const entry={at:new Date().toISOString(),day:ocMailNow_().day,kind:kind,by:String(by||''),to:to,subject:'',ok:false,error:''};
+function ocMailDeliver_(cfg,to,kind,by,tipo){
+ const entry={at:new Date().toISOString(),day:ocMailNow_().day,kind:kind,tipo:tipo==='MENSUAL'?'MENSUAL':'SEMANAL',by:String(by||''),to:to,subject:'',ok:false,error:''};
  try{
-  const mail=ocMailBuild_(cfg);entry.subject=mail.subject;
+  const mail=ocMailBuild_(cfg,tipo);entry.subject=mail.subject;
   const subject=(kind==='PRUEBA'?'[Prueba] ':'')+mail.subject;entry.channel=cfg.channel||'GMAIL';
   if(entry.channel==='LARK')ocLarkSend_(to,subject,mail.html,mail.text);
   else if(ocMailEnSupabase_()){
@@ -110,11 +116,18 @@ function enviarCorreosProgramados(){
   const cfg=ocMailConfig_(),now=ocMailNow_(),last=ocMailJson_(OC_MAIL_LAST,null);
   // Lark: mantiene viva la conexión renovando el token cada 2 días aunque no toque enviar (el refresh token vence si no se usa).
   if(cfg.channel==='LARK'){try{const l=ocLarkGet_();if(l.refresh&&Date.now()-Number(l.refreshedAt||0)>2*86400000)ocLarkAccess_(true);}catch(e){}}
-  if(!OCCorreoCore.due(cfg,now,last))return {enviado:false};
+  const to=cfg.recipients.filter(r=>r.active).map(r=>r.email),out={enviado:false};
   // Se marca antes de enviar: si falla, queda en el historial y no se reintenta cada hora.
-  ocMailProps_().setProperty(OC_MAIL_LAST,JSON.stringify({day:now.day,at:new Date().toISOString()}));
-  try{ocMailDeliver_(cfg,cfg.recipients.filter(r=>r.active).map(r=>r.email),'AUTO','programado');return {enviado:true};}
-  catch(e){return {enviado:false,error:e.message};}
+  if(OCCorreoCore.due(cfg,now,last)){
+   ocMailProps_().setProperty(OC_MAIL_LAST,JSON.stringify({day:now.day,at:new Date().toISOString()}));
+   try{ocMailDeliver_(cfg,to,'AUTO','programado','SEMANAL');out.enviado=true;}catch(e){out.error=e.message;}
+  }
+  // Informe mensual: primer lunes de cada mes (cierre del mes anterior).
+  if(OCCorreoCore.dueMensual&&OCCorreoCore.dueMensual(cfg,now,ocMailJson_(OC_MAIL_LAST_M,null))){
+   ocMailProps_().setProperty(OC_MAIL_LAST_M,JSON.stringify({day:now.day,at:new Date().toISOString()}));
+   try{ocMailDeliver_(cfg,to,'AUTO','programado','MENSUAL');out.mensual=true;}catch(e){out.errorMensual=e.message;}
+  }
+  return out;
  }finally{lock.releaseLock();}
 }
 // Ejecutar UNA vez desde el editor: autoriza el envío de correos y deja el disparador horario.

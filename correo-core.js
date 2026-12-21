@@ -30,7 +30,7 @@ const pct=v=>Number.isFinite(v)?(Math.round(v*10)/10).toString().replace('.',','
 const plural=(n,a,b)=>n===1?a:b;
 
 // ---------- Configuración ----------
-function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'GMAIL',formato:'2',sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
+function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'GMAIL',formato:'2',mensual:{enabled:false,subject:'Oportunicars · Cierre mensual'},sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
 const EMAIL=/^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
 // Valida y normaliza (la usan el backend al guardar y la web antes de enviar).
 function normalize(input){
@@ -52,6 +52,9 @@ function normalize(input){
  out.formato=c.formato==='1'?'1':'2';
  const rate=Number(String(c.capitalRate).replace(',','.'));if(!Number.isFinite(rate)||rate<0||rate>100)throw Error('Tasa de costo de capital inválida (0 a 100 %).');out.capitalRate=Math.round(rate*100)/100;
  const s=c.sections||{};SECTIONS.forEach(([k])=>{out.sections[k]=s[k]!==false;});
+ // Informe mensual (cierre del mes anterior): sale el primer lunes de cada mes a la misma hora, a los mismos destinatarios.
+ const mm=c.mensual||{};out.mensual={enabled:mm.enabled===true,subject:String(mm.subject||'').trim().slice(0,120)||defaults().mensual.subject};
+ if(out.mensual.enabled&&!out.recipients.some(r=>r.active))throw Error('Para activar el informe mensual agrega al menos un destinatario activo.');
  out.version=Number(c.version)||0;
  return out;
 }
@@ -65,6 +68,22 @@ function due(cfg,now,last){
  const weeks=FREQUENCIES[cfg.frequency].weeks;
  if(last&&isDay(last.day)&&weeks>1&&(Date.parse(now.day)-Date.parse(last.day))/DAY<weeks*7-1)return false;
  return true;
+}
+// Informe mensual: primer lunes del mes, desde la hora configurada, una vez por día.
+function dueMensual(cfg,now,last){
+ if(!cfg||!cfg.mensual||!cfg.mensual.enabled||!cfg.recipients.some(r=>r.active))return false;
+ if(isoDow(now.day)!==1||Number(now.day.slice(8,10))>7||now.hour<cfg.hour)return false;
+ return !(last&&last.day===now.day);
+}
+// Mes que cubre el informe mensual enviado el día d (el mes anterior, 'AAAA-MM').
+const mesCerrado=d=>{const y=Number(d.slice(0,4)),m=Number(d.slice(5,7))-1;return m===0?(y-1)+'-12':y+'-'+String(m).padStart(2,'0');};
+function nextRunMensual(cfg,now,last){
+ if(!cfg||!cfg.mensual||!cfg.mensual.enabled)return null;
+ for(let k=0;k<40;k++){
+  const day=addDays(now.day,k),probe=k===0&&now.hour>cfg.hour?now:{day,hour:cfg.hour};
+  if(dueMensual(cfg,probe,last)){const mc=mesCerrado(day);return {day,hour:probe.hour,month:mc,label:'lunes '+dm(day)+' a las '+String(cfg.hour).padStart(2,'0')+':00 · cierre de '+MESES[Number(mc.slice(5,7))-1]+(probe===now?' · sale en la próxima hora':'')};}
+ }
+ return null;
 }
 // Próximo envío programado (para mostrarlo en la configuración).
 function nextRun(cfg,now,last){
@@ -310,6 +329,6 @@ function build(D,today,cfg,opts){
  return {subject:c.subject+' · '+(R.period.weeks===1?'semana':'período')+' del '+dm(R.period.from)+' al '+dm(R.period.to),html:render(R,opts),text:text(R),period:R.period,data:R};
 }
 const CHANNELS={GMAIL:'Gmail (cuenta Google del sistema)',LARK:'Lark Mail'};
-const api={CHANNELS,CASH_START,SECTIONS,FREQUENCIES,DIAS,defaults,normalize,due,nextRun,isoDow,prepare,periodOf,compute,build,render,money,short};
+const api={CHANNELS,CASH_START,SECTIONS,FREQUENCIES,DIAS,defaults,normalize,due,nextRun,dueMensual,nextRunMensual,mesCerrado,isoDow,prepare,periodOf,compute,build,render,money,short};
 if(typeof module!=='undefined')module.exports=api;root.OCCorreoCore=api;
 })(typeof globalThis==='undefined'?this:globalThis);
