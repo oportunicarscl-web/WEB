@@ -197,6 +197,37 @@ function rowMarkup(m,bl,tab){
  const pick=pickable(m),on=s.sel.has(m.id);
  return `<article class="oc-caja-row oc-row-${tone}${m.saving?' oc-saving':''}${quick?' cn-gray':''}${on?' cn-picked':''}"><div>${quick?'':`<label class="cn-pick" title="${pick?'Seleccionar para tratar en conjunto':'Solo se agrupan movimientos del mismo signo (ingreso o egreso)'}"><input type="checkbox" data-pick="${m.id}"${on?' checked':''}${pick||on?'':' disabled'}></label>`}<small>${esc(m.account)} · ${fmtDate(m.date)}</small><h3>${esc(m.description)}</h3><strong class="oc-amount ${tone}">${sign}${money(m.amount)}</strong> ${tag}${m.classification?`<small>${esc(m.classification.name)}${m.classification.vehicleId?' · auto asignado':''}</small>`:''}${run}</div><div class="cn-side">${right}${gear(m)}</div></article>`;
 }
+// Caja (efectivo) solo se mueve con respaldo manual: al filtrar solo Caja, arriba va el recuadro para ingresarlo.
+const isCashName=n=>/^\s*caja\s*$/i.test(String(n||''));
+function cashOnly(infos){const on=infos.filter(a=>!isOff(a.id));return on.length===1&&isCashName(on[0].name)?on[0]:null;}
+function cashBox(infos){
+ const acc=cashOnly(infos);if(!acc||!config.manualAdd||!config.isAdmin)return '';
+ const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10),f=s.cashForm||{};
+ const opts=s.concepts.filter(c=>!f.direction||(f.direction===ENT?['INGRESO','TRANSFERENCIA','APORTE_CAPITAL','PRESTAMO'].includes(c.nature):c.nature!=='INGRESO'));
+ return `<form id="cn-cash" class="oc-card cn-cashbox"><h3>Ingreso manual a Caja</h3><p><small>La caja en efectivo solo se mueve con respaldo manual. Queda confirmado y suma al saldo al guardar.</small></p><div class="oc-caja-form">
+  <label>Fecha<input name="date" type="date" required max="${today}" value="${esc(f.date||today)}"></label>
+  <label>Ingreso o egreso<select name="direction" required><option value="">Elegir…</option><option value="${ENT}"${f.direction===ENT?' selected':''}>Ingreso</option><option value="${SAL}"${f.direction===SAL?' selected':''}>Egreso</option></select></label>
+  <label>Monto<input name="amount" type="number" min="1" step="1" inputmode="numeric" required value="${esc(f.amount||'')}"></label>
+  <label>Concepto<select name="conceptId"><option value="">Por asignar</option>${opts.map(c=>`<option value="${esc(c.id)}"${c.id===f.conceptId?' selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+  <label>Auto (si es de auto)<input name="car" list="cn-cars" placeholder="Patente, marca o modelo" value="${esc(f.car||'')}"></label>
+  <label>Descripción / respaldo<input name="description" maxlength="200" required placeholder="Ej.: pago lavado efectivo, boleta 123" value="${esc(f.description||'')}"></label>
+ </div><button type="submit"${s.busy?' disabled':''}>Registrar en Caja</button></form>`;
+}
+async function cashSubmit(el,form){
+ const acc=cashOnly(accountsInfo());if(!acc||s.busy)return;
+ const f=Object.fromEntries(new FormData(form));s.cashForm=f;
+ const C=s.concepts.find(c=>c.id===f.conceptId),link=C&&['APORTE_CAPITAL','PRESTAMO'].includes(C.nature);
+ if(C&&C.nature==='APORTE_CAPITAL'&&f.direction!==ENT){s.message='Un aporte de socio siempre es ingreso.';draw(el);return;}
+ const carTxt=String(f.car||'').trim(),v=carTxt?carFind(carTxt):null;
+ if(carTxt&&!v){s.message='Elige un auto de la lista (patente, marca o modelo).';draw(el);return;}
+ if(C&&C.vehicleOperation&&!v){s.message='Ese concepto es de auto: indica la patente.';draw(el);return;}
+ s.busy=true;s.message='Guardando en Caja…';draw(el);
+ try{const rid='cash-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+  const saved=await config.manualAdd(acc.id,rid,[{date:f.date,direction:f.direction,amount:Number(f.amount),description:f.description,conceptId:link?'':(f.conceptId||''),vehicleId:v&&C&&C.vehicleOperation?String(v.id):''}]);
+  addMovements(saved);s.cashForm=null;s.busy=false;s.err='';s.message='Registrado en Caja.';draw(el);
+  if(link&&saved[0]){const m=s.movements.find(x=>x.id===saved[0].id)||saved[0];linkDialog(el,root.OCCaja.classify(m,C,null,s.inventory.map(x=>({...x,id:x.id}))));}
+ }catch(e){s.busy=false;s.message=e.message;s.err=e.message;draw(el);}
+}
 function draw(el){
  const hist=mode==='hist',infos=accountsInfo().filter(a=>!hist||!HIST_HIDDEN.test(a.name)),bal=balances(infos,s.movements,start,mode),all=s.movements.filter(m=>inRange(m,start,mode)&&!isOff(m.accountId));
  const byDate=(a,b)=>(b.date||'').localeCompare(a.date||'');
@@ -214,6 +245,7 @@ function draw(el){
  ${s.message?`<p role="status">${esc(s.message)}</p>`:''}
  ${hist?'':totalLine(infos,bal)}
  <div class="cn-cards">${infos.map(a=>accountCard(a,bal[a.id])).join('')||'<p>Sin cuentas.</p>'}</div>
+ ${hist?'':cashBox(infos)}
  <div class="oc-tabs"><button class="oc-tab${tab==='completar'?' active':''}" data-cn-tab="completar">Por completar (${todo.length})</button><button class="oc-tab${tab==='movimientos'?' active':''}" data-cn-tab="movimientos">Movimientos (${done.length})</button>${quick.length||!hist?`<button class="oc-tab${tab==='atajos'?' active':''}" data-cn-tab="atajos">Registrados por atajo (${quick.length})</button>`:''}</div>
  ${tab==='completar'&&completable.length>1?`<p><button id="cn-confirm-all">Confirmar ${completable.length} importes ya completos</button></p>`:''}
  <datalist id="cn-cars">${[...carIndex().keys()].map(l=>`<option value="${esc(l)}"></option>`).join('')}</datalist>
@@ -231,7 +263,7 @@ function searchFilter(list){
  if(/^\d+$/.test(digits))return list.filter(m=>String(m.amount??'').includes(digits));
  const t=q.toLowerCase();return list.filter(m=>[m.description,m.account,m.classification&&m.classification.name].some(x=>String(x||'').toLowerCase().includes(t)));
 }
-function replace(m){s.movements=s.movements.map(x=>x.id===m.id?m:x);}
+function replace(m){s.movements=s.movements.map(x=>x.id===m.id?{...x,...m}:x);}
 async function persist(el,next){
  const prev=s.movements.find(x=>x.id===next.id);if(!prev||prev.saving)return;
  const undo=config.applyLocal?config.applyLocal(next):()=>{};
@@ -254,6 +286,7 @@ async function run(el,m,fn){
  draw(el);
 }
 function wire(el){
+ const cf=el.querySelector('#cn-cash');if(cf){cf.onsubmit=e=>{e.preventDefault();cashSubmit(el,cf);};const dsel=cf.querySelector('[name=direction]');dsel.onchange=()=>{s.cashForm=Object.fromEntries(new FormData(cf));draw(el);};}
  el.querySelectorAll('[data-cn-tab]').forEach(b=>b.onclick=()=>{s.tab[mode]=b.dataset.cnTab;s.limit=80;draw(el);});
  const more=el.querySelector('#cn-more');if(more)more.onclick=()=>{s.limit+=100;draw(el);};
  ['#cn-all','#cn-all2'].forEach(id=>{const b=el.querySelector(id);if(b)b.onclick=()=>{s.limit=1e9;draw(el);};});
