@@ -312,19 +312,20 @@ function mResultado(R){
 function mVentas(R){
  const v=R.ventas;if(!v.length)return card('<p style="margin:0;color:'+C.muted+';font:400 14px/1.5 '+SANS+'">No hubo ventas en el mes.</p>','Ventas del mes','VENTAS');
  const known=v.filter(x=>x.result!==null),mx=Math.max(1,...known.map(x=>Math.abs(x.result)));
- return card(table([th('Auto'),th('Días','right'),th('Venta','right'),th('','',1),th('Margen','right')],v.map(x=>'<tr>'+td('<b>'+lab(x.label)+'</b>'+small((x.modality==='CONSIGNADO'?'Consignado':x.modality==='PROPIO'?'Propio':'Sin modalidad')+' · '+dm(x.date)))+td(fin(x.days)?String(x.days):'—',{al:'right',mono:1})+td(short(x.sale),{al:'right',mono:1,nw:1})+td(x.result===null?'':bar(Math.abs(x.result),mx,x.result<0?C.bad:C.teal,10),{hide:1})+td(x.result===null?chip('Sin compra','warn'):'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>'+small(pct(x.margin)),{al:'right',mono:1,nw:1})+'</tr>'))+
+ return card(table([th('Auto'),th('Días','right'),th('Venta','right'),th('','',1),th('Margen','right')],v.map(x=>'<tr>'+td('<b>'+lab(x.label)+'</b>'+small((x.modality==='CONSIGNADO'?'Consignado':x.modality==='PROPIO'?'Propio':'Sin modalidad')+' · '+dm(x.date)))+td(fin(x.days)?String(x.days):'—',{al:'right',mono:1})+td(short(x.sale),{al:'right',mono:1,nw:1})+(x.result===null?td('',{hide:1}):'<td class="oc-hide" width="22%" valign="top" style="padding:12px 6px;border-bottom:1px solid '+C.rule+'">'+bar(Math.abs(x.result),mx,x.result<0?C.bad:C.teal,10)+'</td>')+td(x.result===null?chip('Sin compra','warn'):'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>'+small(pct(x.margin)),{al:'right',mono:1,nw:1})+'</tr>'))+
   small('Total vendido '+short(sum(v,x=>x.sale||0))+' · margen conocido '+short(sum(known,x=>x.result))+(v.length-known.length?' · '+(v.length-known.length)+' sin compra registrada':'')),
   v.length+pl(v.length,' auto vendido',' autos vendidos')+' en '+esc(R.label),'VENTAS DEL MES');
 }
 function mGastos(R){
  const g=R.gastos.slice(0,10);if(!g.length)return '';const mx=Math.max(1,...g.map(x=>Math.max(x.amount,x.avg)));
- return card('<table '+T+' width="100%">'+g.map(x=>{const up=x.avg>0&&x.amount>x.avg*1.25;return '<tr><td width="36%" style="padding:6px 8px 6px 0;font:400 13px/1.3 '+SANS+'">'+esc(x.name)+'</td><td style="padding:6px 0">'+bar(x.amount,mx,up?C.orange:C.camel,11)+'<div style="height:3px;font-size:1px">&nbsp;</div>'+bar(x.avg,mx,C.grey,4)+'</td><td align="right" style="padding:6px 0 6px 10px;font:500 13px/1.3 '+MONO+';white-space:nowrap">'+short(x.amount)+'<div style="font:400 11px/1.3 '+SANS+';color:'+(up?C.orange:C.muted)+'">ant. '+short(x.prev||0)+' · prom. '+short(x.avg)+'</div></td></tr>';}).join('')+'</table>'+
-  small(dot(C.camel)+'este mes '+dot(C.grey)+'promedio de los 3 meses anteriores. En naranjo, conceptos 25% sobre su promedio.'),
+ return card('<table '+T+' width="100%">'+g.map(x=>{const up=x.avg>0&&x.amount>x.avg*1.25;return '<tr><td width="36%" style="padding:6px 8px 6px 0;font:400 13px/1.3 '+SANS+'">'+esc(x.name)+'</td><td width="40%" style="padding:6px 0">'+bar(x.amount,mx,up?C.orange:C.camel,11)+'<div style="height:3px;font-size:1px">&nbsp;</div>'+bar(x.avg,mx,C.grey,4)+'</td><td align="right" style="padding:6px 0 6px 10px;font:500 13px/1.3 '+MONO+';white-space:nowrap">'+short(x.amount)+'<div style="font:400 11px/1.3 '+SANS+';color:'+(up?C.orange:C.muted)+'">ant. '+short(x.prev||0)+' · prom. '+short(x.avg)+'</div></td></tr>';}).join('')+'</table>'+
+  small(dot(C.camel)+'este mes '+dot(C.grey)+'promedio de los 3 meses anteriores (debajo, el valor del mes anterior). En naranjo, conceptos 25% sobre su promedio.'),
   'Gastos de operación: '+short(R.resultado.opex),'GASTOS POR CONCEPTO');
 }
 function mFlujo(R){
  const f=R.flujo;
  return card('<table '+T+' width="100%"><tr>'+kpi('Entró al banco',short(f.in),f.aportes?'incluye aportes '+short(f.aportes):'sin aportes de socios')+kpi('Salió del banco',short(f.out),'')+'</tr><tr>'+kpi('Caja al inicio',short(f.cashStart),'')+kpi('Caja al cierre',short(f.cashEnd),delta(f.cashEnd,f.cashStart,{vs:'en el mes'}))+'</tr></table>'+
+  (function(){const gap=(f.cashEnd-f.cashStart)-(f.in-f.out);return Math.abs(gap)>1000000?small('La caja cambió '+short(f.cashEnd-f.cashStart)+' y el flujo neto fue '+short(f.in-f.out)+': la diferencia de '+short(gap)+' son saldos iniciales cargados en el mes (cuentas que empezaron a usarse) o movimientos sin confirmar.',C.warn):'';})()+
   small('Flujo bruto: todo lo que pasó por las cuentas, asignado o no ('+f.classified+'% con concepto). Las transferencias entre cuentas propias no cuentan.'),
   'Flujo de caja del mes','DINERO QUE ENTRÓ Y SALIÓ');
 }
@@ -393,7 +394,7 @@ function analisis(R){
  const up=(R.gastos||[]).filter(g=>g.amount>g.prev&&g.amount-g.prev>=150000).sort((a,b)=>(b.amount-b.prev)-(a.amount-a.prev))[0];
  if(up)out.push(['warn','El gasto que más subió: <b>'+esc(up.name)+'</b>, '+short(up.amount)+' ('+short(up.prev)+' en '+pl2+').']);
  const f=R.flujo,net=f.in-f.out;
- out.push([net<0?'warn':'info','El banco quedó '+(net<0?'con salida neta de ':'con entrada neta de ')+short(Math.abs(net))+' (entró '+short(f.in)+', salió '+short(f.out)+'). La caja pasó de '+short(f.cashStart)+' a '+short(f.cashEnd)+'. '+(Math.abs(net-r.result)>1000000?'No coincide con el resultado porque el flujo incluye compras de autos, pagos a dueños de consignados, aportes y movimientos sin asignar.':'')]);
+ out.push([net<0?'warn':'info','El banco quedó '+(net<0?'con salida neta de ':'con entrada neta de ')+short(Math.abs(net))+' (entró '+short(f.in)+', salió '+short(f.out)+'). La caja pasó de '+short(f.cashStart)+' a '+short(f.cashEnd)+(Math.abs((f.cashEnd-f.cashStart)-net)>1000000?' (la diferencia con el flujo son saldos iniciales cargados en el mes)':'')+'. '+(Math.abs(net-r.result)>1000000?'No coincide con el resultado porque el flujo incluye compras de autos, pagos a dueños de consignados, aportes y movimientos sin asignar.':'')]);
  const st=R.stock;if(st.capitalCost)out.push([st.buckets[3]&&st.buckets[3].own?'bad':'info','Hay '+short(st.invested)+' parados en '+st.own+' autos propios; tenerlos cuesta '+short(st.capitalCost)+' de capital acumulado. '+(st.buckets[3]?st.buckets[3].n+' autos llevan más de '+R.u.diasRojo+' días.':'')]);
  return out;
 }
