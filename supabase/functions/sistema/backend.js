@@ -3388,14 +3388,18 @@ function cuentas(D,R,refs,to,u){
   const own=D.movements.filter(m=>C.active(m)&&m.cuenta_id===x.id);
   const stmt=own.filter(m=>num(m.saldo_cartola)!==null&&isDay(m.fecha_operacion)&&m.fecha_operacion<=to).sort((a,b)=>a.fecha_operacion.localeCompare(b.fecha_operacion));
   const ext=refs&&refs[x.id];
-  let ref=null;
-  if(ext&&fin(Number(ext.saldo)))ref={source:ext.source||'Referencia',value:Number(ext.saldo),at:String(ext.at||'').slice(0,10)};
-  else if(stmt.length&&fin(x.diff)&&fin(x.computed))ref={source:'Cartola',value:x.computed+x.diff,at:stmt[stmt.length-1].fecha_operacion};
-  const diff=ref&&fin(x.computed)?ref.value-x.computed:null;
+  let ref=null,diff=null;
+  if(ext&&fin(Number(ext.saldo))){
+   // Saldo real externo (API de Mercado Pago): se compara con el saldo del sistema a esa misma fecha.
+   const at=String(ext.at||'').slice(0,10),sys=isDay(at)&&at<=to?(C.reports(D,at).accounts||[]).find(a=>a.id===x.id):null;
+   ref={source:ext.source||'Referencia',value:Number(ext.saldo),at,system:sys&&fin(sys.balance)?sys.balance:null};
+   diff=ref.system!==null?ref.value-ref.system:null;
+  }else if(stmt.length&&fin(x.diff)&&fin(x.computed)){ref={source:'Cartola',value:x.computed+x.diff,at:stmt[stmt.length-1].fecha_operacion};diff=x.diff;}
   const pend=x.unconfirmed||{count:0,sum:0};
   const explained=diff!==null&&Math.abs(diff-pend.sum)<=u.toleranciaDescuadre;
-  const status=x.computed===null?'SIN_SALDO':!ref?'SIN_VERIFICAR':Math.abs(diff)<=u.toleranciaDescuadre?'CUADRA':explained?'POR_COMPLETAR':'DESCUADRE';
-  return {id:x.id,name:names[x.id]||x.name,balance:x.computed,ref,diff,pending:{n:pend.count,sum:pend.sum},status,firstBreak:x.firstBreak||null,candidates:(x.candidates||[]).length};
+  const stale=ref&&isDay(ref.at)?dayDiff(ref.at,to):null;
+  const status=x.computed===null?'SIN_SALDO':!ref?'SIN_VERIFICAR':stale!==null&&stale>3?'DESACTUALIZADA':diff===null?'SIN_VERIFICAR':Math.abs(diff)<=u.toleranciaDescuadre?'CUADRA':explained?'POR_COMPLETAR':'DESCUADRE';
+  return {id:x.id,name:names[x.id]||x.name,balance:x.computed,ref,diff,stale,pending:{n:pend.count,sum:pend.sum},status,firstBreak:x.firstBreak||null,candidates:(x.candidates||[]).length};
  });
 }
 function sinAsignar(D,from,to,u){
@@ -3448,6 +3452,7 @@ function computeSemanal(D,sendDay,cfg,refs){
  const rot=rotacion(R,to,u);
  const entered=R.cars.filter(c=>between(c.entryDate,from,to)).length;
  const alerts=[];
+ acc.filter(a=>a.status==='DESACTUALIZADA').forEach(a=>alerts.push({tone:'bad',amount:Math.abs(a.balance||0),text:a.name+' sin actualizar hace '+a.stale+' días',detail:'Último saldo real del '+dm(a.ref.at)+' ('+money(a.ref.value)+'). Lo que pasó después no está en el sistema: el saldo de '+money(a.balance)+' no está verificado.'}));
  acc.filter(a=>a.status==='DESCUADRE'||a.status==='POR_COMPLETAR').forEach(a=>alerts.push({tone:a.status==='DESCUADRE'?'bad':'warn',amount:Math.abs(a.diff),text:a.name+(a.status==='DESCUADRE'?' descuadrada':' con movimientos por completar'),detail:'Diferencia '+money(a.diff)+' vs '+a.ref.source.toLowerCase()+(a.pending.n?' · '+a.pending.n+' por completar':'')}));
  const sa=sinAsignar(D,from,to,u);
  if(sa.nuevos.n)alerts.push({tone:'warn',amount:sa.nuevos.in+sa.nuevos.out,text:sa.nuevos.n+' movimientos sin concepto',detail:'El más antiguo del '+dm(sa.nuevos.oldest)+' · entradas '+short(sa.nuevos.in)+' · salidas '+short(sa.nuevos.out)});
@@ -3523,7 +3528,7 @@ function bar(value,max,color,h){const p=Math.max(0,Math.min(100,max>0?value/max*
 const th=(t,al,h)=>'<td'+(h?' class="oc-hide"':'')+' style="padding:0 6px 6px;font:600 10px/1.2 '+SANS+';letter-spacing:.8px;text-transform:uppercase;color:'+C.muted+';border-bottom:1px solid '+C.line+(al?';text-align:'+al:'')+'">'+t+'</td>';
 const td=(t,o)=>{o=o||{};return '<td'+(o.hide?' class="oc-hide"':'')+(o.al?' align="'+o.al+'"':'')+' valign="top" style="padding:8px 6px;border-bottom:1px solid '+C.rule+';font:'+(o.mono?'500 12px/1.35 '+MONO:'400 13px/1.35 '+SANS)+';color:'+(o.c||C.ink)+(o.nw?';white-space:nowrap':';word-break:break-word')+'">'+t+'</td>';};
 const table=(head,rows)=>'<table '+T+' width="100%"><tr>'+head.join('')+'</tr>'+rows.join('')+'</table>';
-const tone=s=>({CUADRA:['Cuadra','ok'],POR_COMPLETAR:['Por completar','warn'],DESCUADRE:['Descuadre','bad'],SIN_VERIFICAR:['Sin verificar','mute'],SIN_SALDO:['Sin saldo inicial','mute']}[s]||[s,'mute']);
+const tone=s=>({DESACTUALIZADA:['Sin actualizar','bad'],CUADRA:['Cuadra','ok'],POR_COMPLETAR:['Por completar','warn'],DESCUADRE:['Descuadre','bad'],SIN_VERIFICAR:['Sin verificar','mute'],SIN_SALDO:['Sin saldo inicial','mute']}[s]||[s,'mute']);
 const lvl={ROJO:['+90 días','bad'],NARANJO:['60–89','warn'],AMARILLO:['45–59','warn']};
 
 function shell(title,pre,head,body,foot,o){
@@ -3553,7 +3558,7 @@ function wAlertas(R){
 }
 const esCaja=a=>/caja|efectivo/i.test(String(a.name||''))&&!/bice|banco|scotia|mercado/i.test(String(a.name||''));
 function wCuentas(R){
- const rows=R.cuentas.map(a=>{const t=tone(a.status);return '<tr>'+td('<b>'+esc(a.name)+'</b>'+small(a.ref?esc(a.ref.source)+' al '+dm(a.ref.at):'Sin saldo real para comparar'))+td(money(a.balance),{al:'right',mono:1,nw:1})+td(a.ref?money(a.ref.value):'—',{al:'right',mono:1,nw:1,c:a.ref?C.ink:C.muted,hide:1})+td(fin(a.diff)?money(a.diff):'—',{al:'right',mono:1,nw:1,c:fin(a.diff)&&Math.abs(a.diff)>R.u.toleranciaDescuadre?C.bad:C.muted})+td(chip(t[0],t[1])+(a.pending.n?small(a.pending.n+' por completar · '+short(a.pending.sum)):''),{al:'right'})+'</tr>';});
+ const rows=R.cuentas.map(a=>{const t=tone(a.status);return '<tr>'+td('<b>'+esc(a.name)+'</b>'+small(a.ref?esc(a.ref.source)+' al '+dm(a.ref.at)+(a.status==='DESACTUALIZADA'?' · hace '+a.stale+' días':''):'Sin saldo real para comparar',a.status==='DESACTUALIZADA'?C.bad:null))+td(money(a.balance),{al:'right',mono:1,nw:1})+td(a.ref?money(a.ref.value):'—',{al:'right',mono:1,nw:1,c:a.ref?C.ink:C.muted,hide:1})+td((fin(a.diff)?money(a.diff):'—')+(a.ref&&a.ref.system!==undefined&&a.ref.system!==null?small('al '+dm(a.ref.at)):''),{al:'right',mono:1,nw:1,c:fin(a.diff)&&Math.abs(a.diff)>R.u.toleranciaDescuadre?C.bad:C.muted})+td(chip(t[0],t[1])+(a.pending.n?small(a.pending.n+' por completar · '+short(a.pending.sum)):''),{al:'right'})+'</tr>';});
  const sv=R.cuentas.filter(a=>a.status==='SIN_VERIFICAR').length;
  return card(table([th('Cuenta'),th('Sistema','right'),th('Real','right',1),th('Dif.','right'),th('Estado','right')],rows)+
   (function(){const k=R.cuentas.filter(a=>esCaja(a)&&!a.ref&&fin(a.balance));return k.map(a=>'<table '+T+' width="100%" style="margin-top:14px;background:'+C.badBg+';border:2px solid '+C.bad+';border-radius:12px"><tr><td style="padding:16px 18px"><div style="font:800 17px/1.3 '+SANS+';color:'+C.bad+'">⚠ No sabemos si hay '+money(a.balance)+' en la caja</div><div style="font:400 13px/1.5 '+SANS+';color:'+C.ink+';margin-top:6px">Ese es el saldo que calcula el sistema con los movimientos registrados en '+esc(a.name)+', pero nadie ha contado el efectivo. Hasta que se haga un arqueo, ese valor no está verificado y puede no ser lo que realmente hay.</div></td></tr></table>').join('');})()+
