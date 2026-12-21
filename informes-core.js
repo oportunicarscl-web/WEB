@@ -21,7 +21,7 @@ const sum=(l,f)=>l.reduce((s,x)=>s+(f?f(x):x),0);
 
 // ---------- Configuración (editable desde Correos) ----------
 const SEMANAL_SECCIONES=[['cuentas','Cuadratura de cuentas'],['asignar','Movimientos sin asignar'],['rotacion','Autos que no rotan'],['fichas','Autos sin ficha'],['semana','La semana en números'],['ventas','Ventas de la semana'],['caja','Caja por cuenta']];
-const MENSUAL_SECCIONES=[['cierre','Estado del cierre'],['resultado','Resultado del mes'],['ventas','Ventas del mes'],['gastos','Gastos por concepto'],['flujo','Flujo de caja del mes'],['stock','Stock al cierre'],['capital','Capital de los socios'],['historia','Últimos 12 meses'],['compromisos','Compromisos tributarios']];
+const MENSUAL_SECCIONES=[['cierre','Estado del cierre'],['kpis','Indicadores vs mes anterior'],['analisis','Análisis del mes'],['resultado','Resultado operativo'],['tendencia','Resultado operativo 12 meses'],['ventas','Ventas del mes'],['gastos','Gastos por concepto'],['flujo','Flujo de caja del mes'],['stock','Stock al cierre'],['capital','Capital de los socios'],['historia','Últimos 12 meses'],['compromisos','Compromisos tributarios']];
 function defaults(){
  const secs=l=>l.reduce((o,s)=>{o[s[0]]=true;return o;},{});
  return {
@@ -139,7 +139,7 @@ function computeMensual(D,month,sendDay,cfg,refs){
  const acc=cuentas(D,R,refs,to,u),prevBal={};(P.accounts||[]).forEach(a=>prevBal[a.id]=a.balance);acc.forEach(a=>a.prev=fin(prevBal[a.id])?prevBal[a.id]:null);
  const vs=ventas(R,from,to);
  const concepts={};Object.keys(row.expenses||{}).forEach(k=>concepts[k]=true);last3.forEach(r=>Object.keys(r.expenses||{}).forEach(k=>concepts[k]=true));
- const gastos=Object.keys(concepts).map(k=>({name:k,amount:(row.expenses||{})[k]||0,avg:avg(r=>(r.expenses||{})[k]||0)})).filter(g=>g.amount||g.avg).sort((a,b)=>b.amount-a.amount);
+ const gastos=Object.keys(concepts).map(k=>({name:k,amount:(row.expenses||{})[k]||0,prev:(prev.expenses||{})[k]||0,avg:avg(r=>(r.expenses||{})[k]||0)})).filter(g=>g.amount||g.avg).sort((a,b)=>b.amount-a.amount);
  const rot=rotacion(R,to,u);
  const soldDays=vs.filter(v=>fin(v.days));
  const g=G(month),complete=g.pct<u.sinAsignarIncompleto;
@@ -147,6 +147,11 @@ function computeMensual(D,month,sendDay,cfg,refs){
  const aport=(R.capital&&R.capital.total)||0,recov=cashEnd+rot.invested+(R.receivable||0)+(R.loanAsset||0)-(R.debt||0);
  const hist=[];for(let k=11;k>=0;k--){const p=addMonths(month,-k),r=M(p),q=G(p);hist.push({month:p,sold:r.sold,margin:r.margin,opex:r.opex,result:r.result,marginMissing:r.marginMissing,unPct:q.n?Math.round(q.pct):null,complete:q.n?q.pct<u.sinAsignarIncompleto:true});}
  const tax=RT.taxCalendar(D.movements,R.cars,sendDay).filter(t=>t.due>=sendDay&&dayDiff(sendDay,t.due)<=45).slice(0,4);
+ // Flujo bruto del banco por mes (12 meses) y ventas del mes anterior, para comparar.
+ const flujos=[];for(let k=11;k>=0;k--){const p=addMonths(month,-k),b=bruto(D,p+'-01',lastDay(p));flujos.push({month:p,in:b.in,out:b.out,net:b.in-b.out,aportes:b.aportes,classified:b.classified});}
+ const vprev=ventas(R,pm+'-01',lastDay(pm));
+ const kSales=l=>{const k=l.filter(v=>v.result!==null);const sales=sum(l,v=>v.sale||0);return {n:l.length,sales,ticket:l.length?sales/l.length:null,margin:sum(k,v=>v.result),marginPct:sum(k,v=>v.sale||0)>0?sum(k,v=>v.result)/sum(k,v=>v.sale||0)*100:null,perCar:k.length?sum(k,v=>v.result)/k.length:null,days:(()=>{const d=l.filter(v=>fin(v.days));return d.length?Math.round(sum(d,v=>v.days)/d.length):null;})()};};
+ const PREV_ROW=M(pm);
  return {kind:'MENSUAL',sendDay,month,from,to,label:MES[Number(month.slice(5,7))-1]+' '+month.slice(0,4),u,
   cierre:{movs:g.n,un:g.un,unAmount:g.unAmount,pct:g.n?Math.round((1-g.un/g.n)*1000)/10:100,complete,noBuy:row.marginMissing,cuentas:acc},
   resultado:{sold:row.sold,margin:row.margin,sales:row.sales,otherIn:row.otherIn,fixed:row.fixed,variable:row.variable,opex:row.opex,result:row.result,personal:row.personal,inversion:row.inversion,aclarar:row.aclarar,unassigned:row.unassigned,
@@ -154,7 +159,9 @@ function computeMensual(D,month,sendDay,cfg,refs){
   ventas:vs,gastos,flujo:Object.assign(bruto(D,from,to),{cashStart,cashEnd}),
   stock:Object.assign(rot,{entered:R.cars.filter(c=>between(c.entryDate,from,to)).length,exited:vs.length,soldAvgDays:soldDays.length?Math.round(sum(soldDays,v=>v.days)/soldDays.length):null}),
   capital:{aportado:aport,recuperable:recov,pct:aport?Math.round(recov/aport*100):null,bySocio:(R.capital&&R.capital.bySocio)||{}},
-  historia:hist,compromisos:tax};
+  historia:hist,compromisos:tax,flujos,
+  prevRow:{sold:PREV_ROW.sold,margin:PREV_ROW.margin,otherIn:PREV_ROW.otherIn,fixed:PREV_ROW.fixed,variable:PREV_ROW.variable,opex:PREV_ROW.opex,result:PREV_ROW.result,expenses:PREV_ROW.expenses||{}},
+  kv:{cur:kSales(vs),prev:kSales(vprev)},prevLabel:MES[Number(pm.slice(5,7))-1]};
 }
 
 // ---------- HTML ----------
@@ -297,8 +304,10 @@ function mResultado(R){
  return card('<table '+T+' width="100%"><tr>'+kpi('Autos vendidos',String(r.sold),'necesarios: '+(r.be?r.be.toFixed(1).replace('.',','):'—')+' · prom. 3 meses '+(Math.round(r.avg3.sold*10)/10).toString().replace('.',','),r.be&&r.sold>=r.be?'ok':'bad')+kpi('Resultado',short(r.result),delta(r.result,r.prev.result,{vs:'vs mes anterior'}),r.result<0?'bad':'ok')+'</tr></table>'+
   '<table '+T+' width="100%" style="margin-top:10px">'+line('Margen de autos vendidos',r.margin,{c:C.teal,prev:r.prev.margin,avg:r.avg3.margin})+line('Otros ingresos',r.otherIn,{c:C.teal})+line('Gastos fijos',-r.fixed,{c:C.orange})+line('Gastos variables',-r.variable,{c:C.orange})+line('Resultado registrado',r.result,{total:1,prev:r.prev.result,avg:r.avg3.result})+(function(){const g=sum(faltantes(R),x=>x.gap);return g?'<tr><td style="padding:5px 0;font:400 13px/1.3 '+SANS+';color:'+C.bad+'">'+dot(C.bad)+'Gastos recurrentes que faltan registrar</td><td align="right" style="font:500 13px/1.3 '+MONO+';color:'+C.bad+'">'+money(-g)+'</td><td class="oc-hide"></td><td class="oc-hide"></td></tr><tr><td style="padding:8px 0;border-top:1px dashed '+C.line+';font:700 14px/1.3 '+SANS+'">Resultado estimado con todo registrado</td><td align="right" style="padding:8px 0;border-top:1px dashed '+C.line+';font:600 15px/1.3 '+MONO+';color:'+(r.result-g<0?C.bad:C.ok)+'">'+money(r.result-g)+'</td><td class="oc-hide"></td><td class="oc-hide"></td></tr>':'';})()+'</table>'+
   '<div style="font:600 12px/1.3 '+SANS+';margin:14px 0 4px;color:'+C.muted+'">FUERA DEL RESULTADO</div><table '+T+' width="100%">'+[['Retiros y gastos personales',r.personal],['Inversiones en otros negocios',r.inversion],['Por aclarar',r.aclarar],['Sin asignar (todavía sin concepto)',r.unassigned]].filter(x=>x[1]).map(([k,v])=>'<tr><td style="padding:4px 0;font:400 12px/1.3 '+SANS+';color:'+C.muted+'">'+k+'</td><td align="right" style="font:500 12px/1.3 '+MONO+';color:'+C.muted+'">'+money(v)+'</td></tr>').join('')+'</table>'+
-  small('Resultado = margen de los autos vendidos en el mes + otros ingresos − gastos de operación. Margen por auto: venta cobrada − compra o pago al dueño − costos asignados.'),
-  'Resultado de '+esc(R.label),'RESULTADO DEL MES');
+  '<div style="font:600 13px/1.3 '+SANS+';margin:18px 0 8px">De la venta al resultado</div>'+cascada([{label:'Margen de autos',value:r.margin},{label:'Otros ingresos',value:r.otherIn},{label:'Gastos fijos',value:-r.fixed},{label:'Gastos variables',value:-r.variable},{label:signo(r.result),value:r.result,total:1}].filter(x=>x.total||x.value))+
+  (R.prevRow?'<div style="font:600 13px/1.3 '+SANS+';margin:18px 0 8px">'+esc(R.label.split(' ')[0].replace(/^./,c=>c.toUpperCase()))+' vs '+esc(R.prevLabel)+'</div>'+comparativo([{label:'Margen de autos',cur:r.margin,prev:R.prevRow.margin},{label:'Otros ingresos',cur:r.otherIn,prev:R.prevRow.otherIn},{label:'Gastos fijos',cur:r.fixed,prev:R.prevRow.fixed,cost:1},{label:'Gastos variables',cur:r.variable,prev:R.prevRow.variable,cost:1},{label:'Resultado',cur:r.result,prev:R.prevRow.result}],R.label,R.prevLabel):'')+
+  small('Resultado operativo = margen de los autos vendidos en el mes + otros ingresos − gastos de operación. Margen por auto: venta cobrada − compra o pago al dueño − costos asignados.'),
+  signo(r.result)+': '+short(r.result),'RESULTADO OPERATIVO');
 }
 function mVentas(R){
  const v=R.ventas;if(!v.length)return card('<p style="margin:0;color:'+C.muted+';font:400 14px/1.5 '+SANS+'">No hubo ventas en el mes.</p>','Ventas del mes','VENTAS');
@@ -309,7 +318,7 @@ function mVentas(R){
 }
 function mGastos(R){
  const g=R.gastos.slice(0,10);if(!g.length)return '';const mx=Math.max(1,...g.map(x=>Math.max(x.amount,x.avg)));
- return card('<table '+T+' width="100%">'+g.map(x=>{const up=x.avg>0&&x.amount>x.avg*1.25;return '<tr><td width="36%" style="padding:6px 8px 6px 0;font:400 13px/1.3 '+SANS+'">'+esc(x.name)+'</td><td style="padding:6px 0">'+bar(x.amount,mx,up?C.orange:C.camel,11)+'<div style="height:3px;font-size:1px">&nbsp;</div>'+bar(x.avg,mx,C.grey,4)+'</td><td align="right" style="padding:6px 0 6px 10px;font:500 13px/1.3 '+MONO+';white-space:nowrap">'+short(x.amount)+'<div style="font:400 11px/1.3 '+SANS+';color:'+(up?C.orange:C.muted)+'">prom. '+short(x.avg)+'</div></td></tr>';}).join('')+'</table>'+
+ return card('<table '+T+' width="100%">'+g.map(x=>{const up=x.avg>0&&x.amount>x.avg*1.25;return '<tr><td width="36%" style="padding:6px 8px 6px 0;font:400 13px/1.3 '+SANS+'">'+esc(x.name)+'</td><td style="padding:6px 0">'+bar(x.amount,mx,up?C.orange:C.camel,11)+'<div style="height:3px;font-size:1px">&nbsp;</div>'+bar(x.avg,mx,C.grey,4)+'</td><td align="right" style="padding:6px 0 6px 10px;font:500 13px/1.3 '+MONO+';white-space:nowrap">'+short(x.amount)+'<div style="font:400 11px/1.3 '+SANS+';color:'+(up?C.orange:C.muted)+'">ant. '+short(x.prev||0)+' · prom. '+short(x.avg)+'</div></td></tr>';}).join('')+'</table>'+
   small(dot(C.camel)+'este mes '+dot(C.grey)+'promedio de los 3 meses anteriores. En naranjo, conceptos 25% sobre su promedio.'),
   'Gastos de operación: '+short(R.resultado.opex),'GASTOS POR CONCEPTO');
 }
@@ -345,9 +354,77 @@ function mCompromisos(R){
  return card(table([th('Vence'),th('Compromiso'),th('Estado','right')],l.map(t=>'<tr>'+td(dm(t.due),{nw:1})+td(esc(t.name)+(t.estimate?small('IVA estimado de ventas '+short(t.estimate)):''))+td(chip(t.status==='PAGADO'?'Pagado':t.status==='VENCIDO'?'Vencido':t.status==='PROXIMO'?'Próximo':'Pendiente',t.status==='PAGADO'?'ok':t.status==='VENCIDO'?'bad':'warn'),{al:'right'})+'</tr>')),
   'Próximos compromisos','TRIBUTARIO Y PREVISIONAL');
 }
+// ---- Gráficos para correo (tablas, sin imágenes ni scripts) ----
+// Barras verticales divergentes (positivo arriba, negativo abajo). rows=[{label,value,hl}]
+function divergente(rows,o){
+ o=o||{};const H=o.h||70,mx=Math.max(1,...rows.map(r=>Math.abs(r.value||0))),w=o.w||18;
+ const cell=(r,top)=>{const v=r.value||0,h=Math.round(Math.abs(v)/mx*H),show=top?v>0:v<0;const c=r.muted?C.grey:v<0?C.bad:C.ok;
+  return '<td align="center" valign="'+(top?'bottom':'top')+'" style="padding:0 1px;height:'+H+'px'+(r.hl?';background:'+C.camelSoft:'')+'">'+(show?(top?'<div style="font:500 9px/1.2 '+MONO+';color:'+C.muted+';margin-bottom:2px;white-space:nowrap">'+(r.hl||r.peak?short(v):'&nbsp;')+'</div>':'')+'<div style="width:'+w+'px;height:'+Math.max(2,h)+'px;line-height:1px;font-size:1px;background:'+c+';border-radius:'+(top?'4px 4px 0 0':'0 0 4px 4px')+';margin:0 auto">&nbsp;</div>'+(!top?'<div style="font:500 9px/1.2 '+MONO+';color:'+C.muted+';margin-top:2px;white-space:nowrap">'+(r.hl||r.peak?short(v):'&nbsp;')+'</div>':''):'&nbsp;')+'</td>';};
+ return '<table '+T+' width="100%" style="table-layout:fixed"><tr>'+rows.map(r=>cell(r,true)).join('')+'</tr><tr>'+rows.map(()=>'<td style="height:1px;line-height:1px;font-size:1px;background:#c9bdac">&nbsp;</td>').join('')+'</tr><tr>'+rows.map(r=>cell(r,false)).join('')+'</tr><tr>'+rows.map(r=>'<td align="center" style="padding-top:4px;font:'+(r.hl?'700':'400')+' 10px/1.2 '+SANS+';color:'+(r.hl?C.ink:C.muted)+';white-space:nowrap">'+esc(r.label)+'</td>').join('')+'</tr></table>';
+}
+// Barras agrupadas verticales (p. ej. entradas y salidas por mes). series=[[key,color,label]]
+function agrupadas(rows,series,o){
+ o=o||{};const H=o.h||90,mx=Math.max(1,...rows.flatMap(r=>series.map(s=>Math.abs(r[s[0]]||0)))),w=o.w||9;
+ return '<table '+T+' width="100%" style="table-layout:fixed"><tr>'+rows.map(r=>'<td align="center" valign="bottom" style="padding:0 1px;height:'+H+'px'+(r.hl?';background:'+C.camelSoft:'')+'"><table '+T+' style="margin:0 auto"><tr>'+series.map(([k,c])=>{const h=Math.round(Math.abs(r[k]||0)/mx*H);return '<td valign="bottom" style="padding:0 1px"><div style="width:'+w+'px;height:'+Math.max(h?2:0,h)+'px;line-height:1px;font-size:1px;background:'+c+';border-radius:3px 3px 0 0">&nbsp;</div></td>';}).join('')+'</tr></table></td>').join('')+'</tr><tr>'+rows.map(r=>'<td align="center" style="padding-top:4px;border-top:1px solid #c9bdac;font:'+(r.hl?'700':'400')+' 10px/1.2 '+SANS+';color:'+(r.hl?C.ink:C.muted)+';white-space:nowrap">'+esc(r.label)+'</td>').join('')+'</tr></table>';
+}
+// Cascada horizontal: de los ingresos al resultado. steps=[{label,value,total?}]
+function cascada(steps){
+ let acc=0,lo=0,hi=0;const pts=steps.map(st=>{const a=st.total?0:acc,b=st.total?st.value:acc+st.value;if(!st.total)acc=b;lo=Math.min(lo,a,b);hi=Math.max(hi,a,b);return {...st,a,b};});
+ const span=Math.max(1,hi-lo),pc=v=>Math.round((v-lo)/span*1000)/10;
+ return '<table '+T+' width="100%">'+pts.map(p=>{const l=pc(Math.min(p.a,p.b)),wd=Math.max(0.6,pc(Math.max(p.a,p.b))-l),c=p.total?(p.value<0?C.bad:C.ok):p.value<0?C.orange:C.teal;
+  return '<tr><td width="34%" style="padding:5px 8px 5px 0;font:'+(p.total?'700':'400')+' 12px/1.3 '+SANS+';color:'+C.ink+'">'+esc(p.label)+'</td><td style="padding:5px 0"><table '+T+' width="100%" style="background:'+C.track+';border-radius:4px"><tr>'+(l>0?'<td width="'+l+'%" style="font-size:1px;line-height:14px">&nbsp;</td>':'')+'<td width="'+wd+'%" style="background:'+c+';height:14px;font-size:1px;line-height:14px;border-radius:3px">&nbsp;</td><td style="font-size:1px;line-height:14px">&nbsp;</td></tr></table></td><td width="1%" align="right" style="padding:5px 0 5px 10px;font:'+(p.total?'600':'500')+' 12px/1.3 '+MONO+';color:'+(p.total?(p.value<0?C.bad:C.ok):C.ink)+';white-space:nowrap">'+(p.total?'':p.value>=0?'+':'')+short(p.value)+'</td></tr>';}).join('')+'</table>';
+}
+// Comparativo: barra del mes (color) y del mes anterior (gris) por partida.
+function comparativo(items,curLabel,prevLabel){
+ const mx=Math.max(1,...items.flatMap(i=>[Math.abs(i.cur||0),Math.abs(i.prev||0)]));
+ return '<table '+T+' width="100%">'+items.map(i=>{const d=(i.cur||0)-(i.prev||0),good=i.cost?d<0:d>0;
+  return '<tr><td width="30%" valign="top" style="padding:7px 8px 7px 0;font:400 12px/1.3 '+SANS+'">'+esc(i.label)+'</td><td style="padding:7px 0">'+bar(Math.abs(i.cur||0),mx,i.cur<0?C.bad:i.cost?C.orange:C.teal,11)+'<div style="height:3px;font-size:1px">&nbsp;</div>'+bar(Math.abs(i.prev||0),mx,C.grey,6)+'</td><td width="1%" align="right" valign="top" style="padding:7px 0 7px 10px;font:500 12px/1.3 '+MONO+';white-space:nowrap">'+short(i.cur)+'<div style="font:400 10px/1.3 '+SANS+';color:'+(Math.abs(d)<1?C.muted:good?C.ok:C.bad)+'">'+(Math.abs(d)<1?'= igual':(d>0?'▲ ':'▼ ')+short(Math.abs(d)))+'</div></td></tr>';}).join('')+'</table>'+
+  small(dot(C.teal)+esc(curLabel)+' &nbsp; '+dot(C.grey)+esc(prevLabel));
+}
+const signo=v=>v<0?'Pérdida operativa':'Ganancia operativa';
+function analisis(R){
+ const r=R.resultado,p=R.prevRow,kc=R.kv.cur,kp=R.kv.prev,out=[],cap=x=>x.replace(/^./,c=>c.toUpperCase()),pl2=R.prevLabel;
+ const miss=sum(faltantes(R),g=>g.gap);
+ out.push([r.result<0?'bad':'ok','<b>'+signo(r.result)+' de '+short(Math.abs(r.result))+'</b>'+(fin(p.result)?', '+(r.result>=p.result?'mejor':'peor')+' en '+short(Math.abs(r.result-p.result))+' que '+pl2+' ('+short(p.result)+').':'.')+(miss?' Ojo: si se registran los gastos recurrentes que faltan ('+short(miss)+'), sería '+signo(r.result-miss).toLowerCase()+' de '+short(Math.abs(r.result-miss))+'.':'')]);
+ const drv=[['margen de autos',r.margin-p.margin,1],['otros ingresos',r.otherIn-p.otherIn,1],['gastos fijos',r.fixed-p.fixed,-1],['gastos variables',r.variable-p.variable,-1]].map(([k,d,sg])=>({k,d,eff:d*sg})).filter(x=>Math.abs(x.d)>=100000).sort((a,b)=>Math.abs(b.eff)-Math.abs(a.eff)).slice(0,2);
+ if(drv.length)out.push(['info','Lo que más movió el resultado vs '+pl2+': '+drv.map(x=>x.k+' '+(x.d>0?'subió ':'bajó ')+short(Math.abs(x.d))+' ('+(x.eff>0?'a favor':'en contra')+')').join(' y ')+'.']);
+ if(r.be)out.push([r.sold>=r.be?'ok':'bad','Se '+(r.sold===1?'vendió ':'vendieron ')+'<b>'+r.sold+(r.sold===1?' auto':' autos')+'</b>; con el margen promedio de '+short(r.perCar)+' por auto y gastos de operación promedio, el punto de equilibrio es <b>'+r.be.toFixed(1).replace('.',',')+' autos al mes</b>'+(r.sold<r.be?': faltaron '+Math.ceil(r.be-r.sold)+'.':'. Se cubrió.')]);
+ if(kc.n)out.push(['info','Ticket promedio '+short(kc.ticket)+(kp.ticket?' ('+pl2+' '+short(kp.ticket)+')':'')+' · margen '+pct(kc.marginPct)+' sobre la venta'+(fin(kp.marginPct)?' ('+pl2+' '+pct(kp.marginPct)+')':'')+(fin(kc.days)?' · los vendidos estuvieron '+kc.days+' días en stock en promedio':'')+'.']);
+ const up=(R.gastos||[]).filter(g=>g.amount>g.prev&&g.amount-g.prev>=150000).sort((a,b)=>(b.amount-b.prev)-(a.amount-a.prev))[0];
+ if(up)out.push(['warn','El gasto que más subió: <b>'+esc(up.name)+'</b>, '+short(up.amount)+' ('+short(up.prev)+' en '+pl2+').']);
+ const f=R.flujo,net=f.in-f.out;
+ out.push([net<0?'warn':'info','El banco quedó '+(net<0?'con salida neta de ':'con entrada neta de ')+short(Math.abs(net))+' (entró '+short(f.in)+', salió '+short(f.out)+'). La caja pasó de '+short(f.cashStart)+' a '+short(f.cashEnd)+'. '+(Math.abs(net-r.result)>1000000?'No coincide con el resultado porque el flujo incluye compras de autos, pagos a dueños de consignados, aportes y movimientos sin asignar.':'')]);
+ const st=R.stock;if(st.capitalCost)out.push([st.buckets[3]&&st.buckets[3].own?'bad':'info','Hay '+short(st.invested)+' parados en '+st.own+' autos propios; tenerlos cuesta '+short(st.capitalCost)+' de capital acumulado. '+(st.buckets[3]?st.buckets[3].n+' autos llevan más de '+R.u.diasRojo+' días.':'')]);
+ return out;
+}
+function mKpis(R){
+ const r=R.resultado,p=R.prevRow,kc=R.kv.cur,kp=R.kv.prev,vs={vs:'vs '+R.prevLabel};
+ return card('<table '+T+' width="100%"><tr>'+
+  kpi(signo(r.result),short(r.result),delta(r.result,p.result,vs),r.result<0?'bad':'ok')+kpi('Autos vendidos',String(r.sold),delta(r.sold,p.sold,{count:1,vs:'vs '+R.prevLabel}))+'</tr><tr>'+
+  kpi('Margen de autos',short(r.margin),delta(r.margin,p.margin,vs))+kpi('Margen por auto',short(kc.perCar),kp.perCar?delta(kc.perCar,kp.perCar,vs):'')+'</tr><tr>'+
+  kpi('Ticket promedio',short(kc.ticket),kp.ticket?delta(kc.ticket,kp.ticket,vs):'')+kpi('Margen sobre venta',pct(kc.marginPct),fin(kp.marginPct)?'<span style="color:'+C.muted+'">'+R.prevLabel+' '+pct(kp.marginPct)+'</span>':'')+'</tr><tr>'+
+  kpi('Gastos de operación',short(r.opex),delta(r.opex,p.opex,Object.assign({lower:1},vs)))+kpi('Punto de equilibrio',r.be?r.be.toFixed(1).replace('.',',')+' autos':'—','margen prom. '+short(r.perCar)+'/auto')+'</tr><tr>'+
+  kpi('Caja al cierre',short(R.flujo.cashEnd),delta(R.flujo.cashEnd,R.flujo.cashStart,{vs:'en el mes'}))+kpi('Días de venta',fin(kc.days)?kc.days+' días':'—',fin(kp.days)?'<span style="color:'+C.muted+'">'+R.prevLabel+' '+kp.days+' días</span>':'promedio en stock de los vendidos')+'</tr></table>',
+  '','INDICADORES · '+R.label.toUpperCase()+' VS '+R.prevLabel.toUpperCase());
+}
+function mAnalisis(R){
+ const ic={ok:['✓',C.ok],bad:['!',C.bad],warn:['!',C.warn],info:['•',C.camel]};
+ return card('<table '+T+' width="100%">'+analisis(R).map(([t,txt])=>'<tr><td valign="top" width="26" style="padding:8px 0"><div style="width:20px;height:20px;border-radius:10px;background:'+ic[t][1]+';color:#fff;text-align:center;font:700 12px/20px '+SANS+'">'+ic[t][0]+'</div></td><td style="padding:8px 0 8px 6px;border-bottom:1px solid '+C.rule+';font:400 14px/1.5 '+SANS+';color:'+C.ink+'">'+txt+'</td></tr>').join('')+'</table>',
+  'Análisis del mes','QUÉ PASÓ Y POR QUÉ');
+}
+function mTendencia(R){
+ const h=R.historia,mx=h.reduce((b,x,i)=>Math.abs(x.result)>Math.abs(h[b].result)?i:b,0);
+ const rows=h.map((x,i)=>({label:MESC[Number(x.month.slice(5,7))-1],value:x.result,hl:x.month===R.month,peak:i===mx,muted:!x.complete&&x.month!==R.month}));
+ const f=R.flujos.map(x=>({label:MESC[Number(x.month.slice(5,7))-1],in:x.in,out:x.out,hl:x.month===R.month}));
+ const nets=R.flujos.map(x=>({label:MESC[Number(x.month.slice(5,7))-1],value:x.net,hl:x.month===R.month}));
+ return card('<div style="font:600 13px/1.3 '+SANS+';margin:0 0 8px">Ganancia o pérdida operativa por mes</div>'+divergente(rows,{h:60})+small('En gris, meses con movimientos sin asignar: su resultado todavía no es real.')+
+  '<div style="font:600 13px/1.3 '+SANS+';margin:20px 0 8px">Flujo del banco: entradas y salidas por mes</div>'+agrupadas(f,[['in',C.teal],['out',C.orange]],{h:90})+'<div style="margin-top:8px;font:400 12px/1.4 '+SANS+';color:'+C.ink+'">'+dot(C.teal)+'Entradas &nbsp; '+dot(C.orange)+'Salidas</div>'+
+  '<div style="font:600 13px/1.3 '+SANS+';margin:20px 0 8px">Flujo neto del banco por mes</div>'+divergente(nets,{h:45})+small('Flujo bruto: todo lo que entró y salió de las cuentas (compras de autos y aportes incluidos), sin transferencias entre cuentas propias.'),
+  'Últimos 12 meses','TENDENCIA');
+}
 function renderMensual(R,cfg){
  cfg=cfg||defaults().mensual;const sec=cfg.sections||{},order=cfg.order||MENSUAL_SECCIONES.map(s=>s[0]);
- const parts={cierre:mCierre,resultado:mResultado,ventas:mVentas,gastos:mGastos,flujo:mFlujo,stock:mStock,capital:mCapital,historia:mHistoria,compromisos:mCompromisos};
+ const parts={cierre:mCierre,kpis:mKpis,analisis:mAnalisis,tendencia:mTendencia,resultado:mResultado,ventas:mVentas,gastos:mGastos,flujo:mFlujo,stock:mStock,capital:mCapital,historia:mHistoria,compromisos:mCompromisos};
  const r=R.resultado,cap=R.label.replace(/^./,x=>x.toUpperCase());
  const text='<b>'+cap+'</b>: '+r.sold+pl(r.sold,' auto vendido',' autos vendidos')+' (se necesitaban '+(r.be?r.be.toFixed(1).replace('.',','):'—')+'), margen <b>'+short(r.margin)+'</b>, gastos de operación <b>'+short(r.opex)+'</b> y resultado <b style="color:'+(r.result<0?'#f3a79f':'#9fdcb8')+'">'+short(r.result)+'</b>. '+
   (function(){const g=sum(faltantes(R),x=>x.gap);return g?'<span style="color:#f3dfb8">Ojo: faltan gastos recurrentes por '+short(g)+' (sueldos, arriendo y otros que todos los meses están). Con ellos, el resultado estimado sería '+short(r.result-g)+'.</span>':R.cierre.complete?'El mes está '+pct(R.cierre.pct)+' asignado.':'<span style="color:#f3dfb8">Ojo: el mes está solo '+pct(R.cierre.pct)+' asignado; el resultado es parcial.</span>';})();
