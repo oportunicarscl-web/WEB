@@ -126,7 +126,7 @@ function reconcileAccount(a,movements,today,real,strictFrom){
  out.unconfirmed={count:open.length,sum:open.reduce((s,m)=>s+(['ENTRADA','SALIDA'].includes(m.direccion)&&n(m.monto)!==null?signed(m):0),0)};
  out.computed=out.opening+ok.reduce((s,m)=>s+signed(m),0);
  out.status='SIN_REFERENCIA';
- const finish=()=>{out.status=out.diff===0?'OK':'DESCUADRE';if(out.diff)out.candidates=open.filter(m=>n(m.monto)!==null&&Number(m.monto)===Math.abs(out.diff)).map(m=>({id:m.movimiento_id,description:m.descripcion||'',amount:Number(m.monto),date:m.fecha_operacion||''}));};
+ const finish=()=>{out.status=out.diff===0?'OK':out.reference==='CARTOLA'&&out.unconfirmed.count&&out.diff===out.unconfirmed.sum?'POR_COMPLETAR':'DESCUADRE';if(out.diff)out.candidates=open.filter(m=>n(m.monto)!==null&&Number(m.monto)===Math.abs(out.diff)).map(m=>({id:m.movimiento_id,description:m.descripcion||'',amount:Number(m.monto),date:m.fecha_operacion||''}));};
  if(n(real)!==null){out.reference='REAL';out.diff=Number(real)-out.computed;finish();return out;}
  const stmt=ok.filter(m=>n(m.saldo_cartola)!==null);
  if(stmt.length){

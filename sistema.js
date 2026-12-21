@@ -185,6 +185,7 @@ function commitments(r){
 // ---------- Configuración ----------
 function reconText(x){
  if(x.status==='OK')return chip('Cuadra con '+(x.reference==='REAL'?'el saldo real':'la cartola'),'ok');
+ if(x.status==='POR_COMPLETAR')return chip('Cuadra con '+(x.reference==='REAL'?'el saldo real':'la cartola')+' al completar '+x.unconfirmed.count+' movimiento'+(x.unconfirmed.count===1?'':'s')+' ('+money(x.unconfirmed.sum)+')','warn');
  if(x.status==='DESCUADRE')return chip('Falta un flujo · '+(x.diff>0?'entrada':'salida')+' de '+money(Math.abs(x.diff)),'bad')+(x.firstBreak?'<br><small>Entre '+esc(x.firstBreak.from)+' y '+esc(x.firstBreak.to)+'</small>':'');
  if(x.status==='SIN_SALDO')return '<small>Falta saldo inicial</small>';
  return '<small>Sin cartola con saldo. Usa «Cuadrar» con el saldo real del banco.</small>';
@@ -252,6 +253,7 @@ function sell(preselect){
 function reconSummary(x){
  if(x.status==='SIN_SALDO')return 'Ingresa saldo y fecha de corte.';
  if(x.status==='SIN_REFERENCIA')return 'Saldo calculado hoy: '+money(x.computed)+'. No hay una cartola con saldo para comprobarlo; usa «Cuadrar» con el saldo real del banco.';
+ if(x.status==='POR_COMPLETAR')return 'No falta nada del banco: el saldo cuadra en cuanto completes '+x.unconfirmed.count+' movimiento'+(x.unconfirmed.count===1?'':'s')+' (concepto, auto o importe) que suman '+money(x.unconfirmed.sum)+'. Saldo calculado: '+money(x.computed)+'.';
  if(x.status==='OK')return '✓ Cuadra con '+(x.reference==='REAL'?'el saldo real':'la cartola')+'. Saldo calculado: '+money(x.computed)+'.';
  const parts=['⚠ No cuadra: falta '+(x.diff>0?'una ENTRADA':'una SALIDA')+' por '+money(Math.abs(x.diff))+'.'];
  if(x.firstBreak)parts.push('El quiebre aparece entre '+x.firstBreak.from+' y '+x.firstBreak.to+'.');
