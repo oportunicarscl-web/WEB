@@ -164,6 +164,9 @@ const pct=v=>fin(v)?(Math.round(v*10)/10).toString().replace('.',',')+'%':'—';
 const dm=d=>isDay(d)?Number(d.slice(8,10))+' '+MESC[Number(d.slice(5,7))-1]:'—';
 const ml=p=>MESC[Number(p.slice(5,7))-1]+' '+p.slice(2,4);
 const pl=(n,a,b)=>n===1?a:b;
+const lab=l=>esc(String(l||'').replace(/ · POR COMPLETAR/gi,'')||'Sin identificar');
+// Gastos recurrentes que no aparecen en el mes (promedio de los 3 anteriores ≥ $100.000 y este mes < 30% de eso).
+const faltantes=R=>(R.gastos||[]).filter(g=>g.avg>=100000&&g.amount<g.avg*0.3).map(g=>({name:g.name,avg:g.avg,amount:g.amount,gap:g.avg-g.amount})).sort((a,b)=>b.gap-a.gap);
 const small=(t,c)=>'<div style="font:400 12px/1.45 '+SANS+';color:'+(c||C.muted)+';margin-top:3px">'+t+'</div>';
 const dot=c=>'<span style="display:inline-block;width:9px;height:9px;border-radius:5px;background:'+c+';margin-right:6px"></span>';
 const chip=(text,tone)=>{const s={ok:[C.ok,C.okBg],warn:[C.warn,C.warnBg],bad:[C.bad,C.badBg],mute:[C.muted,C.track]}[tone]||[C.muted,C.track];return '<span style="display:inline-block;padding:2px 9px;border-radius:11px;background:'+s[1]+';color:'+s[0]+';font:700 11px/1.5 '+SANS+';white-space:nowrap">'+text+'</span>';};
@@ -176,8 +179,8 @@ function card(inner,title,kicker,opts){
 function kpi(label,value,sub,tone){return '<td width="50%" valign="top" style="padding:5px"><table '+T+' width="100%" style="background:'+C.soft+';border:1px solid '+C.line+';border-radius:12px"><tr><td style="padding:12px 14px"><div style="font:600 10px/1.3 '+SANS+';letter-spacing:1.1px;color:'+C.muted+';text-transform:uppercase">'+label+'</div><div style="font:500 22px/1.25 '+MONO+';color:'+(tone==='bad'?C.bad:tone==='ok'?C.ok:C.ink)+';margin-top:5px;letter-spacing:-.5px">'+value+'</div>'+(sub?'<div style="font:400 12px/1.4 '+SANS+';color:'+C.muted+';margin-top:3px">'+sub+'</div>':'')+'</td></tr></table></td>';}
 function delta(cur,prev,o){o=o||{};if(!fin(cur)||!fin(prev))return '';const d=cur-prev;if(Math.abs(d)<0.5)return '<span style="color:'+C.muted+'">= igual</span>';const good=o.lower?d<0:d>0;return '<span style="color:'+(good?C.ok:C.bad)+';font-weight:600">'+(d>0?'▲ ':'▼ ')+(o.count?Math.abs(Math.round(d)):short(Math.abs(d)))+'</span> <span style="color:'+C.muted+'">'+(o.vs||'vs semana anterior')+'</span>';}
 function bar(value,max,color,h){const p=Math.max(0,Math.min(100,max>0?value/max*100:0)),w=Math.round(p);h=h||12;return '<table '+T+' width="100%" style="background:'+C.track+';border-radius:6px"><tr>'+(w>0?'<td width="'+w+'%" style="background:'+color+';height:'+h+'px;border-radius:6px;font-size:1px;line-height:'+h+'px">&nbsp;</td>':'')+(w<100?'<td style="height:'+h+'px;font-size:1px;line-height:'+h+'px">&nbsp;</td>':'')+'</tr></table>';}
-const th=(t,al)=>'<td style="padding:0 6px 6px;font:600 10px/1.2 '+SANS+';letter-spacing:.8px;text-transform:uppercase;color:'+C.muted+';border-bottom:1px solid '+C.line+(al?';text-align:'+al:'')+'">'+t+'</td>';
-const td=(t,o)=>{o=o||{};return '<td'+(o.al?' align="'+o.al+'"':'')+' valign="top" style="padding:8px 6px;border-bottom:1px solid '+C.rule+';font:'+(o.mono?'500 12px/1.35 '+MONO:'400 13px/1.35 '+SANS)+';color:'+(o.c||C.ink)+(o.nw?';white-space:nowrap':'')+'">'+t+'</td>';};
+const th=(t,al,h)=>'<td'+(h?' class="oc-hide"':'')+' style="padding:0 6px 6px;font:600 10px/1.2 '+SANS+';letter-spacing:.8px;text-transform:uppercase;color:'+C.muted+';border-bottom:1px solid '+C.line+(al?';text-align:'+al:'')+'">'+t+'</td>';
+const td=(t,o)=>{o=o||{};return '<td'+(o.hide?' class="oc-hide"':'')+(o.al?' align="'+o.al+'"':'')+' valign="top" style="padding:8px 6px;border-bottom:1px solid '+C.rule+';font:'+(o.mono?'500 12px/1.35 '+MONO:'400 13px/1.35 '+SANS)+';color:'+(o.c||C.ink)+(o.nw?';white-space:nowrap':';word-break:break-word')+'">'+t+'</td>';};
 const table=(head,rows)=>'<table '+T+' width="100%"><tr>'+head.join('')+'</tr>'+rows.join('')+'</table>';
 const tone=s=>({CUADRA:['Cuadra','ok'],POR_COMPLETAR:['Por completar','warn'],DESCUADRE:['Descuadre','bad'],SIN_VERIFICAR:['Sin verificar','mute'],SIN_SALDO:['Sin saldo inicial','mute']}[s]||[s,'mute']);
 const lvl={ROJO:['+90 días','bad'],NARANJO:['60–89','warn'],AMARILLO:['45–59','warn']};
@@ -208,15 +211,15 @@ function wAlertas(R){
   'Esta semana hay que resolver','PARA RESOLVER',{border:'#d9b9a0'});
 }
 function wCuentas(R){
- const rows=R.cuentas.map(a=>{const t=tone(a.status);return '<tr>'+td('<b>'+esc(a.name)+'</b>'+small(a.ref?esc(a.ref.source)+' al '+dm(a.ref.at):'Sin saldo real para comparar'))+td(money(a.balance),{al:'right',mono:1,nw:1})+td(a.ref?money(a.ref.value):'—',{al:'right',mono:1,nw:1,c:a.ref?C.ink:C.muted})+td(fin(a.diff)?money(a.diff):'—',{al:'right',mono:1,nw:1,c:fin(a.diff)&&Math.abs(a.diff)>R.u.toleranciaDescuadre?C.bad:C.muted})+td(chip(t[0],t[1])+(a.pending.n?small(a.pending.n+' por completar · '+short(a.pending.sum)):''),{al:'right'})+'</tr>';});
+ const rows=R.cuentas.map(a=>{const t=tone(a.status);return '<tr>'+td('<b>'+esc(a.name)+'</b>'+small(a.ref?esc(a.ref.source)+' al '+dm(a.ref.at):'Sin saldo real para comparar'))+td(money(a.balance),{al:'right',mono:1,nw:1})+td(a.ref?money(a.ref.value):'—',{al:'right',mono:1,nw:1,c:a.ref?C.ink:C.muted,hide:1})+td(fin(a.diff)?money(a.diff):'—',{al:'right',mono:1,nw:1,c:fin(a.diff)&&Math.abs(a.diff)>R.u.toleranciaDescuadre?C.bad:C.muted})+td(chip(t[0],t[1])+(a.pending.n?small(a.pending.n+' por completar · '+short(a.pending.sum)):''),{al:'right'})+'</tr>';});
  const sv=R.cuentas.filter(a=>a.status==='SIN_VERIFICAR').length;
- return card(table([th('Cuenta'),th('Sistema','right'),th('Real','right'),th('Dif.','right'),th('Estado','right')],rows)+
+ return card(table([th('Cuenta'),th('Sistema','right'),th('Real','right',1),th('Dif.','right'),th('Estado','right')],rows)+
   (sv?small(sv+pl(sv,' cuenta no tiene',' cuentas no tienen')+' saldo real con qué comparar: una cuenta sin verificar no se da por cuadrada. Mercado Pago se compara con su API; la caja en efectivo, con el último arqueo.'):''),
   'Cuadratura de cuentas','¿CUADRA EL SISTEMA CON EL BANCO?');
 }
 function wAsignar(R){
  const a=R.asignar,mx=R.u.maxFilas;
- const list=(l,title)=>!l.length?'':'<div style="font:600 13px/1.3 '+SANS+';margin:14px 0 6px">'+title+'</div>'+table([th('Fecha'),th('Cuenta'),th('Detalle'),th('Monto','right')],l.map(m=>'<tr>'+td(dm(m.date)+small(m.age+' días'),{nw:1})+td(esc(m.account))+td(esc(m.text))+td((m.dir==='ENTRADA'?'+':'−')+money(m.amount),{al:'right',mono:1,nw:1,c:m.dir==='ENTRADA'?C.ok:C.ink})+'</tr>'));
+ const list=(l,title)=>!l.length?'':'<div style="font:600 13px/1.3 '+SANS+';margin:14px 0 6px">'+title+'</div>'+table([th('Fecha'),th('Detalle'),th('Monto','right')],l.map(m=>'<tr>'+td(dm(m.date)+small(m.age+' días'),{nw:1})+td(esc(m.text)+small(esc(m.account)))+td((m.dir==='ENTRADA'?'+':'−')+money(m.amount),{al:'right',mono:1,nw:1,c:m.dir==='ENTRADA'?C.ok:C.ink})+'</tr>'));
  return card('<table '+T+' width="100%"><tr>'+kpi('Sin concepto',String(a.nuevos.n),a.nuevos.week+' nuevos esta semana',a.nuevos.n?'bad':'ok')+kpi('Costos sin patente',String(a.autos.n),short(a.autos.sum),a.autos.n?'bad':'ok')+'</tr></table>'+
   list(a.nuevos.list,'Sin concepto (desde el 15 de octubre)')+list(a.autos.list,'Costos de auto sin patente')+
   '<div style="font:600 13px/1.3 '+SANS+';margin:16px 0 6px">Caja histórica (antes del 15-oct): '+pct(a.historica.pct)+' asignada</div>'+bar(a.historica.pct,100,C.camel,14)+small(a.historica.un+' de '+a.historica.n+' movimientos por asignar. Mientras no se asignen, los meses anteriores muestran resultados incompletos.'),
@@ -224,16 +227,16 @@ function wAsignar(R){
 }
 function wRotacion(R){
  const r=R.rotacion,u=R.u,mx=Math.max(1,...r.buckets.map(b=>b.n));
- const rows=r.ranked.map(i=>{const t=lvl[i.level]||['',''];return '<tr>'+td('<b>'+esc(i.label)+'</b>'+small((i.own?'Propio':'Consignado')+' · desde '+dm(i.entry)))+td(String(i.days),{al:'right',mono:1})+td(i.own?short(i.invested)+small('capital '+short(i.capitalCost)):'<span style="color:'+C.muted+'">—</span>',{al:'right',mono:1,nw:1})+td(i.list?short(i.list):'—',{al:'right',mono:1,nw:1})+td(i.expected!==null?'<span style="color:'+(i.expected<0?C.bad:C.ok)+'">'+short(i.expected)+'</span>'+(i.expected>0?small('se puede rebajar'):small('bajo el costo',C.bad)):i.suggested?short(i.suggested)+small('sugerido'):'—',{al:'right',mono:1,nw:1})+td(chip(t[0],t[1]),{al:'right'})+'</tr>';});
+ const rows=r.ranked.map(i=>{const t=lvl[i.level]||['',''];return '<tr>'+td('<b>'+lab(i.label)+'</b>'+small((i.own?'Propio':'Consignado')+' · desde '+dm(i.entry)))+td(String(i.days),{al:'right',mono:1})+td(i.own?short(i.invested)+small('capital '+short(i.capitalCost)):'<span style="color:'+C.muted+'">—</span>',{al:'right',mono:1,nw:1,hide:1})+td(i.list?short(i.list):'—',{al:'right',mono:1,nw:1,hide:1})+td(i.expected!==null?'<span style="color:'+(i.expected<0?C.bad:C.ok)+'">'+short(i.expected)+'</span>'+(i.expected>0?small('se puede rebajar'):small('bajo el costo',C.bad)):i.suggested?short(i.suggested)+small('sugerido'):'—',{al:'right',mono:1,nw:1})+td(chip(t[0],t[1]),{al:'right'})+'</tr>';});
  return card('<table '+T+' width="100%"><tr>'+kpi('En stock',String(r.n),r.own+' propios · '+r.consigned+' consignados'+(r.porDefinir?' · '+r.porDefinir+' sin ficha':''))+kpi('Capital parado',short(r.invested),'costo de capital '+short(r.capitalCost)+' ('+pct(u.tasaCapital)+' anual)')+'</tr></table>'+
   '<table '+T+' width="100%" style="margin:10px 0 4px">'+r.buckets.map((b,k)=>'<tr><td width="96" style="padding:3px 8px 3px 0;font:400 12px/1.3 '+SANS+';color:'+C.ink+'">'+esc(b.label)+'</td><td style="padding:3px 0">'+bar(b.n,mx,[C.ok,'#d9a441',C.orange,C.bad][k],12)+'</td><td width="70" align="right" style="padding:3px 0 3px 8px;font:500 12px/1.3 '+MONO+';color:'+C.ink+';white-space:nowrap">'+b.n+(b.own?' <span style="color:'+C.muted+'">('+b.own+'p)</span>':'')+'</td></tr>').join('')+'</table>'+
-  (rows.length?'<div style="font:600 13px/1.3 '+SANS+';margin:14px 0 6px">Ranking: propios primero, luego por días</div>'+table([th('Auto'),th('Días','right'),th('Invertido','right'),th('Publicado','right'),th('Margen esp.','right'),th('','right')],rows)+(r.rankedN>r.ranked.length?small('Y '+(r.rankedN-r.ranked.length)+' más.'):''):'')+
+  (rows.length?'<div style="font:600 13px/1.3 '+SANS+';margin:14px 0 6px">Ranking: propios primero, luego por días</div>'+table([th('Auto'),th('Días','right'),th('Invertido','right',1),th('Publicado','right',1),th('Margen esp.','right'),th('','right')],rows)+(r.rankedN>r.ranked.length?small('Y '+(r.rankedN-r.ranked.length)+' más.'):''):'')+
   small('Margen esperado = precio publicado − (compra + gastos + estacionamiento + costo de capital). En consignados se muestra el precio sugerido por antigüedad.'),
   r.rankedN+' autos con más de '+u.diasAmarillo+' días','AUTOS QUE NO ROTAN');
 }
 function wFichas(R){
  const l=R.rotacion.sinFicha;if(!l.length)return '';
- return card(table([th('Auto'),th('Publicado','right'),th('Falta')],l.slice(0,R.u.maxFilas+5).map(i=>'<tr>'+td(esc(i.label))+td(i.list?short(i.list):'—',{al:'right',mono:1,nw:1})+td(esc(i.falta),{c:C.warn})+'</tr>'))+small('Vienen de lo publicado en oportunicars.cl. Sin modalidad y fecha de ingreso no entran a la rotación ni al capital.'),
+ return card(table([th('Auto'),th('Publicado','right'),th('Falta')],l.slice(0,R.u.maxFilas+5).map(i=>'<tr>'+td(lab(i.label))+td(i.list?short(i.list):'—',{al:'right',mono:1,nw:1})+td(esc(i.falta),{c:C.warn})+'</tr>'))+small('Vienen de lo publicado en oportunicars.cl. Sin modalidad y fecha de ingreso no entran a la rotación ni al capital.'),
   l.length+' autos sin ficha completa','DATOS QUE FALTAN');
 }
 function wSemana(R){
@@ -248,7 +251,7 @@ function wSemana(R){
 }
 function wVentas(R){
  const v=R.ventas;if(!v.length)return card('<p style="font:400 14px/1.5 '+SANS+';color:'+C.muted+';margin:0">No hubo ventas esta semana.</p>','Ventas de la semana','VENTAS');
- return card(table([th('Auto'),th('Días','right'),th('Venta','right'),th('Margen','right')],v.map(x=>'<tr>'+td('<b>'+esc(x.label)+'</b>'+small((x.modality==='CONSIGNADO'?'Consignado':x.modality==='PROPIO'?'Propio':'Sin modalidad')+' · '+dm(x.date)))+td(fin(x.days)?String(x.days):'—',{al:'right',mono:1})+td(short(x.sale),{al:'right',mono:1,nw:1})+td(x.result===null?chip('Sin compra','warn'):'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>'+small(pct(x.margin)),{al:'right',mono:1,nw:1})+'</tr>')),
+ return card(table([th('Auto'),th('Días','right'),th('Venta','right'),th('Margen','right')],v.map(x=>'<tr>'+td('<b>'+lab(x.label)+'</b>'+small((x.modality==='CONSIGNADO'?'Consignado':x.modality==='PROPIO'?'Propio':'Sin modalidad')+' · '+dm(x.date)))+td(fin(x.days)?String(x.days):'—',{al:'right',mono:1})+td(short(x.sale),{al:'right',mono:1,nw:1})+td(x.result===null?chip('Sin compra','warn'):'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>'+small(pct(x.margin)),{al:'right',mono:1,nw:1})+'</tr>')),
   v.length+pl(v.length,' auto vendido',' autos vendidos'),'VENTAS');
 }
 function wCaja(R){
@@ -262,26 +265,30 @@ function renderSemanal(R,cfg){
  const bad=R.alerts.filter(a=>a.tone==='bad').length;
  const head='Informe semanal<br>'+esc(dm(R.from)+' – '+dm(R.to));
  const text=(R.alerts.length?'<b>'+R.alerts.length+pl(R.alerts.length,' tema',' temas')+' por resolver</b>'+(bad?' ('+bad+' urgentes)':'')+'. ':'Nada pendiente. ')+
-  'Se '+pl(R.semana.sold,'vendió ','vendieron ')+'<b>'+R.semana.sold+pl(R.semana.sold,' auto',' autos')+'</b>, la caja cerró en <b>'+short(R.cash)+'</b> y hay <b>'+R.rotacion.rankedN+' autos</b> con más de '+R.u.diasAmarillo+' días en stock.';
+  'Se '+pl(R.semana.sold,'vendió ','vendieron ')+'<b>'+R.semana.sold+pl(R.semana.sold,' auto',' autos')+'</b>, la caja cerró en <b>'+short(R.cash)+'</b> y hay <b>'+R.rotacion.rankedN+' autos</b> con más de '+R.u.diasAmarillo+' días en stock.'+(R.semana.noBuy?' <span style="color:#f3dfb8">'+R.semana.noBuy+' de las ventas todavía no tienen la compra registrada, así que el margen de la semana es parcial.</span>':'');
  const body=hero(text,R.label.toUpperCase(),cfg.note)+(sec.alertas===false?'':wAlertas(R))+order.filter(k=>sec[k]!==false&&parts[k]).map(k=>parts[k](R)).join('');
  return shell(cfg.subject+' · '+R.label,R.label+' · '+R.alerts.length+' temas por resolver',head,body,footer(R,'semanal'),{kicker:'INFORME SEMANAL · CONTROL Y ROTACIÓN'});
 }
 
 // --- Mensual ---
 function mCierre(R){
- const c=R.cierre,cs=c.cuentas,okN=cs.filter(a=>a.status==='CUADRA').length,t=c.complete&&!c.noBuy?['Cierre completo','ok']:c.complete?['Cierre con pendientes','warn']:['Cierre incompleto','bad'];
+ const c=R.cierre,cs=c.cuentas,okN=cs.filter(a=>a.status==='CUADRA').length,miss=faltantes(R),gap=sum(miss,g=>g.gap);
+ const t=c.complete&&!c.noBuy&&!miss.length?['Cierre completo','ok']:c.complete?['Cierre con pendientes','warn']:['Cierre incompleto','bad'];
  return card('<p style="margin:0 0 10px">'+chip(t[0],t[1])+'</p><table '+T+' width="100%">'+
   [['Movimientos del mes con concepto',pct(c.pct),c.movs+' movimientos · '+c.un+' sin asignar ('+short(c.unAmount)+')',c.pct>=100-R.u.sinAsignarIncompleto?'ok':'bad'],
    ['Ventas con compra registrada',(R.resultado.sold-c.noBuy)+' de '+R.resultado.sold,c.noBuy?c.noBuy+pl(c.noBuy,' venta sin',' ventas sin')+' margen conocido':'todas con margen',c.noBuy?'warn':'ok'],
+   ['Gastos recurrentes registrados',miss.length?'faltan '+miss.length:'todos',miss.length?'no aparecen: '+miss.slice(0,5).map(g=>esc(g.name)).join(', ')+(miss.length>5?'…':''):'sueldos, arriendo y servicios del mes están en la caja',miss.length?'bad':'ok'],
    ['Cuentas cuadradas al cierre',okN+' de '+cs.length,cs.filter(a=>a.status!=='CUADRA').map(a=>esc(a.name)+': '+tone(a.status)[0].toLowerCase()).join(' · ')||'todas cuadran',okN===cs.length?'ok':'warn']]
   .map(([k,v,s,tn])=>'<tr><td style="padding:8px 0;border-bottom:1px solid '+C.rule+';font:600 13px/1.35 '+SANS+'">'+k+small(s)+'</td><td align="right" style="padding:8px 0;border-bottom:1px solid '+C.rule+';font:600 15px/1.3 '+MONO+';color:'+(tn==='ok'?C.ok:tn==='bad'?C.bad:C.warn)+';white-space:nowrap">'+v+'</td></tr>').join('')+'</table>'+
-  small('El resultado del mes solo es definitivo cuando todo está asignado y las cuentas cuadran. Mientras tanto, los números son parciales.'),
+  (miss.length?'<div style="font:600 13px/1.3 '+SANS+';margin:14px 0 6px">Gastos que suelen estar y este mes no aparecen</div>'+table([th('Concepto'),th('Este mes','right'),th('Promedio 3 meses','right')],miss.map(g=>'<tr>'+td(esc(g.name))+td(short(g.amount),{al:'right',mono:1,nw:1,c:C.bad})+td(short(g.avg),{al:'right',mono:1,nw:1})+'</tr>'))+
+   small('Pueden estar pagados en efectivo, desde otra cuenta o pendientes de registrar. Suman '+short(gap)+' que el resultado del mes todavía no descuenta.',C.bad):'')+
+  small('El resultado del mes solo es definitivo cuando todo está asignado, los gastos recurrentes aparecen y las cuentas cuadran.'),
   'Estado del cierre de '+esc(R.label),'¿QUÉ TAN CONFIABLES SON ESTOS NÚMEROS?');
 }
 function mResultado(R){
  const r=R.resultado,line=(k,v,o)=>{o=o||{};return '<tr><td style="padding:'+(o.total?'9px':'5px')+' 0;'+(o.total?'border-top:1px solid '+C.line+';':'')+'font:'+(o.total?'700 14px':'400 13px')+'/1.3 '+SANS+';color:'+C.ink+'">'+(o.c?dot(o.c):'')+k+'</td><td align="right" style="padding:'+(o.total?'9px':'5px')+' 0;'+(o.total?'border-top:1px solid '+C.line+';':'')+'font:'+(o.total?'600 15px':'500 13px')+'/1.3 '+MONO+';color:'+(o.total?(v<0?C.bad:C.ok):C.ink)+'">'+money(v)+'</td><td align="right" class="oc-hide" style="padding:5px 0 5px 12px;font:400 11px/1.3 '+SANS+';color:'+C.muted+';white-space:nowrap">'+(o.prev!==undefined?'ant. '+short(o.prev):'')+'</td><td align="right" class="oc-hide" style="padding:5px 0 5px 12px;font:400 11px/1.3 '+SANS+';color:'+C.muted+';white-space:nowrap">'+(o.avg!==undefined?'prom. '+short(o.avg):'')+'</td></tr>';};
  return card('<table '+T+' width="100%"><tr>'+kpi('Autos vendidos',String(r.sold),'necesarios: '+(r.be?r.be.toFixed(1).replace('.',','):'—')+' · prom. 3 meses '+(Math.round(r.avg3.sold*10)/10).toString().replace('.',','),r.be&&r.sold>=r.be?'ok':'bad')+kpi('Resultado',short(r.result),delta(r.result,r.prev.result,{vs:'vs mes anterior'}),r.result<0?'bad':'ok')+'</tr></table>'+
-  '<table '+T+' width="100%" style="margin-top:10px">'+line('Margen de autos vendidos',r.margin,{c:C.teal,prev:r.prev.margin,avg:r.avg3.margin})+line('Otros ingresos',r.otherIn,{c:C.teal})+line('Gastos fijos',-r.fixed,{c:C.orange})+line('Gastos variables',-r.variable,{c:C.orange})+line('Resultado del mes',r.result,{total:1,prev:r.prev.result,avg:r.avg3.result})+'</table>'+
+  '<table '+T+' width="100%" style="margin-top:10px">'+line('Margen de autos vendidos',r.margin,{c:C.teal,prev:r.prev.margin,avg:r.avg3.margin})+line('Otros ingresos',r.otherIn,{c:C.teal})+line('Gastos fijos',-r.fixed,{c:C.orange})+line('Gastos variables',-r.variable,{c:C.orange})+line('Resultado registrado',r.result,{total:1,prev:r.prev.result,avg:r.avg3.result})+(function(){const g=sum(faltantes(R),x=>x.gap);return g?'<tr><td style="padding:5px 0;font:400 13px/1.3 '+SANS+';color:'+C.bad+'">'+dot(C.bad)+'Gastos recurrentes que faltan registrar</td><td align="right" style="font:500 13px/1.3 '+MONO+';color:'+C.bad+'">'+money(-g)+'</td><td class="oc-hide"></td><td class="oc-hide"></td></tr><tr><td style="padding:8px 0;border-top:1px dashed '+C.line+';font:700 14px/1.3 '+SANS+'">Resultado estimado con todo registrado</td><td align="right" style="padding:8px 0;border-top:1px dashed '+C.line+';font:600 15px/1.3 '+MONO+';color:'+(r.result-g<0?C.bad:C.ok)+'">'+money(r.result-g)+'</td><td class="oc-hide"></td><td class="oc-hide"></td></tr>':'';})()+'</table>'+
   '<div style="font:600 12px/1.3 '+SANS+';margin:14px 0 4px;color:'+C.muted+'">FUERA DEL RESULTADO</div><table '+T+' width="100%">'+[['Retiros y gastos personales',r.personal],['Inversiones en otros negocios',r.inversion],['Por aclarar',r.aclarar],['Sin asignar (todavía sin concepto)',r.unassigned]].filter(x=>x[1]).map(([k,v])=>'<tr><td style="padding:4px 0;font:400 12px/1.3 '+SANS+';color:'+C.muted+'">'+k+'</td><td align="right" style="font:500 12px/1.3 '+MONO+';color:'+C.muted+'">'+money(v)+'</td></tr>').join('')+'</table>'+
   small('Resultado = margen de los autos vendidos en el mes + otros ingresos − gastos de operación. Margen por auto: venta cobrada − compra o pago al dueño − costos asignados.'),
   'Resultado de '+esc(R.label),'RESULTADO DEL MES');
@@ -289,7 +296,7 @@ function mResultado(R){
 function mVentas(R){
  const v=R.ventas;if(!v.length)return card('<p style="margin:0;color:'+C.muted+';font:400 14px/1.5 '+SANS+'">No hubo ventas en el mes.</p>','Ventas del mes','VENTAS');
  const known=v.filter(x=>x.result!==null),mx=Math.max(1,...known.map(x=>Math.abs(x.result)));
- return card(table([th('Auto'),th('Días','right'),th('Venta','right'),th('Margen'),th('','right')],v.map(x=>'<tr>'+td('<b>'+esc(x.label)+'</b>'+small((x.modality==='CONSIGNADO'?'Consignado':x.modality==='PROPIO'?'Propio':'Sin modalidad')+' · '+dm(x.date)))+td(fin(x.days)?String(x.days):'—',{al:'right',mono:1})+td(short(x.sale),{al:'right',mono:1,nw:1})+td(x.result===null?'':bar(Math.abs(x.result),mx,x.result<0?C.bad:C.teal,10))+td(x.result===null?chip('Sin compra','warn'):'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>'+small(pct(x.margin)),{al:'right',mono:1,nw:1})+'</tr>'))+
+ return card(table([th('Auto'),th('Días','right'),th('Venta','right'),th('','',1),th('Margen','right')],v.map(x=>'<tr>'+td('<b>'+lab(x.label)+'</b>'+small((x.modality==='CONSIGNADO'?'Consignado':x.modality==='PROPIO'?'Propio':'Sin modalidad')+' · '+dm(x.date)))+td(fin(x.days)?String(x.days):'—',{al:'right',mono:1})+td(short(x.sale),{al:'right',mono:1,nw:1})+td(x.result===null?'':bar(Math.abs(x.result),mx,x.result<0?C.bad:C.teal,10),{hide:1})+td(x.result===null?chip('Sin compra','warn'):'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>'+small(pct(x.margin)),{al:'right',mono:1,nw:1})+'</tr>'))+
   small('Total vendido '+short(sum(v,x=>x.sale||0))+' · margen conocido '+short(sum(known,x=>x.result))+(v.length-known.length?' · '+(v.length-known.length)+' sin compra registrada':'')),
   v.length+pl(v.length,' auto vendido',' autos vendidos')+' en '+esc(R.label),'VENTAS DEL MES');
 }
@@ -321,8 +328,8 @@ function mCapital(R){
 }
 function mHistoria(R){
  const h=R.historia,mx=Math.max(1,...h.map(x=>Math.abs(x.result)));
- return card(table([th('Mes'),th('Autos','right'),th('Margen','right'),th('Gastos','right'),th('Resultado','right'),th('Asignado','right')],h.slice().reverse().map(x=>{const inc=!x.complete;const c=inc?C.grey:null;
-  return '<tr>'+td(ml(x.month)+(x.month===R.month?' ●':''),{c:c||C.ink,nw:1})+td(String(x.sold||'·'),{al:'right',mono:1,c})+td(short(x.margin),{al:'right',mono:1,nw:1,c})+td(short(x.opex),{al:'right',mono:1,nw:1,c})+td(inc?'<span style="color:'+C.grey+'">'+short(x.result)+'</span>':'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>',{al:'right',mono:1,nw:1})+td(x.unPct===null?'·':inc?chip((100-x.unPct)+'%','mute'):chip((100-x.unPct)+'%','ok'),{al:'right'})+'</tr>';}))+
+ return card(table([th('Mes'),th('Autos','right'),th('Margen','right',1),th('Gastos','right',1),th('Resultado','right'),th('Asignado','right')],h.slice().reverse().map(x=>{const inc=!x.complete;const c=inc?C.grey:null;
+  return '<tr>'+td(ml(x.month)+(x.month===R.month?' ●':''),{c:c||C.ink,nw:1})+td(String(x.sold||'·'),{al:'right',mono:1,c})+td(short(x.margin),{al:'right',mono:1,nw:1,c,hide:1})+td(short(x.opex),{al:'right',mono:1,nw:1,c,hide:1})+td(inc?'<span style="color:'+C.grey+'">'+short(x.result)+'</span>':'<span style="color:'+(x.result<0?C.bad:C.ok)+'">'+short(x.result)+'</span>',{al:'right',mono:1,nw:1})+td(x.unPct===null?'·':inc?chip((100-x.unPct)+'%','mute'):chip((100-x.unPct)+'%','ok'),{al:'right'})+'</tr>';}))+
   small('En gris, meses con más de '+R.u.sinAsignarIncompleto+'% de movimientos sin asignar: su resultado todavía no es real (faltan gastos o ingresos por registrar).'),
   'Últimos 12 meses','HISTORIA');
 }
@@ -336,7 +343,7 @@ function renderMensual(R,cfg){
  const parts={cierre:mCierre,resultado:mResultado,ventas:mVentas,gastos:mGastos,flujo:mFlujo,stock:mStock,capital:mCapital,historia:mHistoria,compromisos:mCompromisos};
  const r=R.resultado,cap=R.label.replace(/^./,x=>x.toUpperCase());
  const text='<b>'+cap+'</b>: '+r.sold+pl(r.sold,' auto vendido',' autos vendidos')+' (se necesitaban '+(r.be?r.be.toFixed(1).replace('.',','):'—')+'), margen <b>'+short(r.margin)+'</b>, gastos de operación <b>'+short(r.opex)+'</b> y resultado <b style="color:'+(r.result<0?'#f3a79f':'#9fdcb8')+'">'+short(r.result)+'</b>. '+
-  (R.cierre.complete?'El mes está '+pct(R.cierre.pct)+' asignado.':'<span style="color:#f3dfb8">Ojo: el mes está solo '+pct(R.cierre.pct)+' asignado; el resultado es parcial.</span>');
+  (function(){const g=sum(faltantes(R),x=>x.gap);return g?'<span style="color:#f3dfb8">Ojo: faltan gastos recurrentes por '+short(g)+' (sueldos, arriendo y otros que todos los meses están). Con ellos, el resultado estimado sería '+short(r.result-g)+'.</span>':R.cierre.complete?'El mes está '+pct(R.cierre.pct)+' asignado.':'<span style="color:#f3dfb8">Ojo: el mes está solo '+pct(R.cierre.pct)+' asignado; el resultado es parcial.</span>';})();
  const body=hero(text,'CIERRE DE '+R.label.toUpperCase(),cfg.note)+order.filter(k=>sec[k]!==false&&parts[k]).map(k=>parts[k](R)).join('');
  return shell(cfg.subject+' · '+cap,'Cierre de '+R.label+' · resultado '+short(r.result),'Cierre mensual<br>'+esc(cap),body,footer(R,'mensual'),{kicker:'INFORME MENSUAL · CIERRE'});
 }
