@@ -42,7 +42,8 @@ function form(){
   '<button id="ml-add" class="ml-add">+ Agregar destinatario</button>'+
   '<h3>Cuándo</h3><div class="ml-grid3"><label>Frecuencia<select id="ml-freq">'+freqs+'</select></label><label>Día<select id="ml-day">'+days+'</select></label><label>Hora (Chile)<select id="ml-hour">'+hours+'</select></label></div>'+
   '<p class="ml-hint">Resume los '+(k.FREQUENCIES[c.frequency].weeks===1?'7 días':k.FREQUENCIES[c.frequency].weeks*7+' días')+' que terminan el día anterior al envío. Enviado un lunes, es la semana lunes a domingo anterior.</p>'+
-  '<h3>Contenido</h3><label class="ml-block">Asunto<input id="ml-subject" value="'+esc(c.subject)+'" maxlength="120"></label>'+
+  '<h3>Contenido</h3><label class="ml-block">Formato<select id="ml-fmt"><option value="2"'+(c.formato!=='1'?' selected':'')+'>Informe semanal 2.0 (control, cuadratura y rotación)</option><option value="1"'+(c.formato==='1'?' selected':'')+'>Resumen anterior</option></select></label>'+
+  '<label class="ml-block">Asunto<input id="ml-subject" value="'+esc(c.subject)+'" maxlength="120"></label>'+
   '<label class="ml-block">Tasa anual de costo de capital (%)<input id="ml-rate" type="number" min="0" max="100" step="0.5" value="'+esc(c.capitalRate)+'"><small class="ml-hint">Se cobra sobre la compra de cada auto propio por los días en stock. Se usa en «Utilidad después de capital» y en las alertas de precio. 0 = no considerar.</small></label>'+
   '<label class="ml-block">Mensaje al inicio (opcional)<textarea id="ml-note" rows="2" maxlength="600" placeholder="Ej.: Esta semana cerramos dos ventas importantes.">'+esc(c.note)+'</textarea></label>'+
   '<fieldset class="ml-sections"><legend>Secciones</legend>'+k.SECTIONS.map(([key,label])=>'<label><input type="checkbox" data-ml-sec="'+key+'" '+(c.sections[key]!==false?'checked':'')+'> '+esc(label)+'</label>').join('')+'<small>Los números del período (KPI) siempre van.</small></fieldset>'+
@@ -96,6 +97,7 @@ function previewHtml(){
   const st=config.store&&config.store.state&&config.store.state();if(!st||!st.raw)return {error:'Los datos aún no están cargados.'};
   const today=config.store.today?config.store.today():new Date().toISOString().slice(0,10);
   const draft=Object.assign(clone(s.draft),{enabled:false});
+  if(draft.formato!=='1'&&root.OCInformes){const R=root.OCInformes.computeSemanal(st.raw,today,{umbrales:{tasaCapital:draft.capitalRate}},null);return {html:root.OCInformes.renderSemanal(R,{subject:draft.subject,note:draft.note}),subject:draft.subject+' · '+R.label.replace(/^Semana/,'semana')};}
   const m=K().build(st.raw,today,draft);return {html:m.html,subject:m.subject};
  }catch(e){return {error:e.message};}
 }
@@ -141,6 +143,7 @@ function wire(el){
  $('#ml-freq').onchange=e=>{c.frequency=e.target.value;changed(el,true);};
  $('#ml-day').onchange=e=>{c.weekday=Number(e.target.value);changed(el,true);};
  $('#ml-hour').onchange=e=>{c.hour=Number(e.target.value);changed(el,true);};
+ $('#ml-fmt').onchange=e=>{c.formato=e.target.value;changed(el,false);};
  $('#ml-subject').oninput=e=>{c.subject=e.target.value;changed(el,false);};
  $('#ml-note').oninput=e=>{c.note=e.target.value;changed(el,false);};
  $('#ml-rate').oninput=e=>{c.capitalRate=e.target.value===''?0:Number(e.target.value);changed(el,false);};

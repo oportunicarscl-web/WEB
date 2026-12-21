@@ -34,7 +34,7 @@ function defaults(){
 
 // ---------- Cálculo ----------
 function engines(){
- const C=root.OCSystemCore,RT=root.OCRentabilidad;
+ const C=root.OCMailSystemCore||root.OCSystemCore,RT=root.OCRentabilidad;
  if(!C||!RT)throw Error('Faltan los motores de reportes (system-core y rentabilidad).');
  return {C,RT};
 }
@@ -210,11 +210,13 @@ function wAlertas(R){
  return card('<table '+T+' width="100%">'+R.alerts.slice(0,max).map((a,i)=>'<tr><td valign="top" width="30" style="padding:9px 0;border-bottom:1px solid '+C.rule+'"><div style="width:22px;height:22px;border-radius:11px;background:'+(a.tone==='bad'?C.bad:C.warn)+';color:#fff;font:700 12px/22px '+SANS+';text-align:center">'+(i+1)+'</div></td><td style="padding:9px 0 9px 6px;border-bottom:1px solid '+C.rule+'"><div style="font:700 14px/1.35 '+SANS+';color:'+C.ink+'">'+esc(a.text)+'</div>'+small(esc(a.detail))+'</td><td align="right" valign="top" style="padding:9px 0;border-bottom:1px solid '+C.rule+';font:600 13px/1.35 '+MONO+';color:'+(a.tone==='bad'?C.bad:C.warn)+';white-space:nowrap">'+(a.amount?short(a.amount):'')+'</td></tr>').join('')+'</table>'+(R.alerts.length>max?small('Y '+(R.alerts.length-max)+' más en el panel.'):''),
   'Esta semana hay que resolver','PARA RESOLVER',{border:'#d9b9a0'});
 }
+const esCaja=a=>/caja|efectivo/i.test(String(a.name||''))&&!/bice|banco|scotia|mercado/i.test(String(a.name||''));
 function wCuentas(R){
  const rows=R.cuentas.map(a=>{const t=tone(a.status);return '<tr>'+td('<b>'+esc(a.name)+'</b>'+small(a.ref?esc(a.ref.source)+' al '+dm(a.ref.at):'Sin saldo real para comparar'))+td(money(a.balance),{al:'right',mono:1,nw:1})+td(a.ref?money(a.ref.value):'—',{al:'right',mono:1,nw:1,c:a.ref?C.ink:C.muted,hide:1})+td(fin(a.diff)?money(a.diff):'—',{al:'right',mono:1,nw:1,c:fin(a.diff)&&Math.abs(a.diff)>R.u.toleranciaDescuadre?C.bad:C.muted})+td(chip(t[0],t[1])+(a.pending.n?small(a.pending.n+' por completar · '+short(a.pending.sum)):''),{al:'right'})+'</tr>';});
  const sv=R.cuentas.filter(a=>a.status==='SIN_VERIFICAR').length;
  return card(table([th('Cuenta'),th('Sistema','right'),th('Real','right',1),th('Dif.','right'),th('Estado','right')],rows)+
-  (sv?small(sv+pl(sv,' cuenta no tiene',' cuentas no tienen')+' saldo real con qué comparar: una cuenta sin verificar no se da por cuadrada. Mercado Pago se compara con su API; la caja en efectivo, con el último arqueo.'):''),
+  (function(){const k=R.cuentas.filter(a=>esCaja(a)&&!a.ref&&fin(a.balance));return k.map(a=>'<table '+T+' width="100%" style="margin-top:14px;background:'+C.badBg+';border:2px solid '+C.bad+';border-radius:12px"><tr><td style="padding:16px 18px"><div style="font:800 17px/1.3 '+SANS+';color:'+C.bad+'">⚠ No sabemos si hay '+money(a.balance)+' en la caja</div><div style="font:400 13px/1.5 '+SANS+';color:'+C.ink+';margin-top:6px">Ese es el saldo que calcula el sistema con los movimientos registrados en '+esc(a.name)+', pero nadie ha contado el efectivo. Hasta que se haga un arqueo, ese valor no está verificado y puede no ser lo que realmente hay.</div></td></tr></table>').join('');})()+
+  (sv?small(sv+pl(sv,' cuenta no tiene',' cuentas no tienen')+' saldo real con qué comparar: una cuenta sin verificar no se da por cuadrada.'):''),
   'Cuadratura de cuentas','¿CUADRA EL SISTEMA CON EL BANCO?');
 }
 function wAsignar(R){

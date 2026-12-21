@@ -3,7 +3,8 @@
 // El código queda idéntico; solo se envuelve en una función que recibe los servicios simulados.
 const fs = require('fs'), path = require('path');
 const raiz = path.join(__dirname, '..');
-const orden = ['Codigo.gs', 'movi.gs', '../CorreoSistema.gs', 'Carga.gs'];
+// rentabilidad.js e informes-core.js (raíz del repo) dan el informe semanal 2.0 del correo; se cargan al final.
+const orden = ['Codigo.gs', 'movi.gs', '../CorreoSistema.gs', 'Carga.gs', '../../rentabilidad.js', '../../informes-core.js'];
 const servicios = ['SpreadsheetApp', 'PropertiesService', 'LockService', 'UrlFetchApp', 'Utilities', 'ScriptApp', 'MailApp', 'GmailApp', 'CacheService', 'Session', 'ContentService', 'HtmlService', 'DriveApp', 'Logger', 'console', 'Date'];
 let codigo = '', nombres = new Set();
 for (const f of orden) {

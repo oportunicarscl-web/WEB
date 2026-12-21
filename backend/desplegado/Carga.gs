@@ -1233,7 +1233,7 @@ const pct=v=>Number.isFinite(v)?(Math.round(v*10)/10).toString().replace('.',','
 const plural=(n,a,b)=>n===1?a:b;
 
 // ---------- Configuración ----------
-function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'GMAIL',sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
+function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'GMAIL',formato:'2',sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
 const EMAIL=/^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
 // Valida y normaliza (la usan el backend al guardar y la web antes de enviar).
 function normalize(input){
@@ -1251,6 +1251,8 @@ function normalize(input){
  out.note=String(c.note||'').trim().slice(0,600);
  // Costo de capital: tasa anual (%) sobre lo invertido en cada auto propio mientras está en stock.
  if(['GMAIL','LARK'].indexOf(c.channel)<0)throw Error('Canal de envío inválido.');out.channel=c.channel;
+ // Formato del correo: '2' = informe semanal 2.0 (informes-core.js); '1' = resumen anterior.
+ out.formato=c.formato==='1'?'1':'2';
  const rate=Number(String(c.capitalRate).replace(',','.'));if(!Number.isFinite(rate)||rate<0||rate>100)throw Error('Tasa de costo de capital inválida (0 a 100 %).');out.capitalRate=Math.round(rate*100)/100;
  const s=c.sections||{};SECTIONS.forEach(([k])=>{out.sections[k]=s[k]!==false;});
  out.version=Number(c.version)||0;
@@ -1528,17 +1530,30 @@ const OC_MAIL_CONFIG='OC_MAIL_CONFIG',OC_MAIL_LAST='OC_MAIL_LAST',OC_MAIL_LOG='O
 const OC_MAIL_TZ='America/Santiago',OC_LARK='OC_LARK_MAIL',OC_LARK_SCOPE='mail:user_mailbox.message:send offline_access';
 
 function ocMailExtra_(p,actor){
- const actions=['mailLoad','mailSave','mailSend','mailLarkSave','mailLarkStart','mailLarkDisconnect'];
+ const actions=['mailLoad','mailSave','mailSend','mailPreview','mailLarkSave','mailLarkStart','mailLarkDisconnect'];
  if(actions.indexOf(p.action)<0)return undefined;
  if(!ocIsAdminUser_(actor))throw Error('Correos: acceso solo para Alex.');
  if(p.action==='mailLoad')return ocMailState_(actor);
  if(p.action==='mailSave')return ocMailSave_(p,actor);
  if(p.action==='mailSend')return ocMailSendNow_(p,actor);
+ if(p.action==='mailPreview'){const m=ocMailBuild_(OCCorreoCore.normalize(Object.assign({},p.config||ocMailConfig_(),{enabled:false})));return {subject:m.subject,html:p.html?m.html:undefined,bytes:m.html.length,text:m.text,period:m.period,alerts:m.alerts||null,cuentas:m.cuentas||null};}
  if(p.action==='mailLarkSave')return ocLarkSave_(p,actor);
  if(p.action==='mailLarkStart')return ocLarkStart_(actor,p);
  if(p.action==='mailLarkDisconnect'){const l=ocLarkGet_();osAudit_(actor,'CORREOS_LARK_DESCONECTAR','PROPIEDADES',OC_LARK,{cuenta:l.account||''});['access','accessExp','refresh','refreshExp','account','connectedAt','refreshedAt'].forEach(k=>delete l[k]);ocLarkPut_(l);return ocMailState_(actor);}
 }
 // ¿Corre en Supabase? (la URL del servicio es la función «sistema» de Supabase).
+// Arma el correo: formato '2' = informe semanal 2.0 (con saldo real de Mercado Pago desde su API y cartola de BICE).
+function ocMailBuild_(cfg){
+ const loaded=osLoad_({id:'correos',name:'sistema'}),D=OCCorreoCore.prepare(loaded),today=ocToday_();
+ if(cfg.formato!=='1'&&typeof OCInformes!=='undefined'){
+  const refs={},mp=(loaded.accounts||[]).filter(a=>/mercado/i.test(String(a.nombre||'')))[0];
+  try{const b=JSON.parse(ocMailProps_().getProperty('OC_MP_BALANCE')||'null');if(mp&&b&&b.saldo!==undefined&&b.saldo!==null)refs[mp.cuenta_id]={saldo:Number(b.saldo),at:String(b.at||''),source:'API Mercado Pago'};}catch(e){}
+  const R=OCInformes.computeSemanal(D,today,{umbrales:{tasaCapital:cfg.capitalRate}},refs);
+  const html=OCInformes.renderSemanal(R,{subject:cfg.subject,note:cfg.note});
+  return {subject:cfg.subject+' · '+R.label.replace(/^Semana/,'semana'),html:html,text:R.label+': '+R.alerts.length+' temas por resolver. Caja '+OCInformes.money(R.cash)+'. Abre el correo en HTML o el panel: https://admin.oportunicars.cl',period:{from:R.from,to:R.to},alerts:R.alerts,cuentas:R.cuentas};
+ }
+ return OCCorreoCore.build(D,today,cfg);
+}
 function ocMailEnSupabase_(){try{return /\.supabase\.co\//.test(String(ScriptApp.getService().getUrl()||''));}catch(e){return false;}}
 function ocMailProps_(){return PropertiesService.getScriptProperties();}
 function ocMailJson_(key,fallback){try{const v=ocMailProps_().getProperty(key);return v?JSON.parse(v):fallback;}catch(e){return fallback;}}
@@ -1594,8 +1609,7 @@ function ocMailSendNow_(p,actor){
 function ocMailDeliver_(cfg,to,kind,by){
  const entry={at:new Date().toISOString(),day:ocMailNow_().day,kind:kind,by:String(by||''),to:to,subject:'',ok:false,error:''};
  try{
-  const loaded=osLoad_({id:'correos',name:'sistema'}),D=OCCorreoCore.prepare(loaded);
-  const mail=OCCorreoCore.build(D,ocToday_(),cfg);entry.subject=mail.subject;
+  const mail=ocMailBuild_(cfg);entry.subject=mail.subject;
   const subject=(kind==='PRUEBA'?'[Prueba] ':'')+mail.subject;entry.channel=cfg.channel||'GMAIL';
   if(entry.channel==='LARK')ocLarkSend_(to,subject,mail.html,mail.text);
   else if(ocMailEnSupabase_()){
