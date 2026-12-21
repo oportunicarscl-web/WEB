@@ -201,7 +201,7 @@ function rowMarkup(m,bl,tab){
 const isCashName=n=>/^\s*caja\s*$/i.test(String(n||''));
 function cashOnly(infos){const on=infos.filter(a=>!isOff(a.id));return on.length===1&&isCashName(on[0].name)?on[0]:null;}
 function cashBox(infos){
- const acc=cashOnly(infos);if(!acc||!config.manualAdd||!config.isAdmin)return '';
+ const acc=cashOnly(infos);if(!acc||!(config.cashEntry||config.manualAdd&&config.isAdmin))return '';
  const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10),f=s.cashForm||{};
  const opts=s.concepts.filter(c=>!f.direction||(f.direction===ENT?['INGRESO','TRANSFERENCIA','APORTE_CAPITAL','PRESTAMO'].includes(c.nature):c.nature!=='INGRESO'));
  return `<form id="cn-cash" class="oc-card cn-cashbox"><h3>Ingreso manual a Caja</h3><p><small>La caja en efectivo solo se mueve con respaldo manual. Queda confirmado y suma al saldo al guardar.</small></p><div class="oc-caja-form">
@@ -210,7 +210,7 @@ function cashBox(infos){
   <label>Monto<input name="amount" type="number" min="1" step="1" inputmode="numeric" required value="${esc(f.amount||'')}"></label>
   <label>Concepto<select name="conceptId"><option value="">Por asignar</option>${opts.map(c=>`<option value="${esc(c.id)}"${c.id===f.conceptId?' selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
   <label>Auto (si es de auto)<input name="car" list="cn-cars" placeholder="Patente, marca o modelo" value="${esc(f.car||'')}"></label>
-  <label>Descripción / respaldo<input name="description" maxlength="200" required placeholder="Ej.: pago lavado efectivo, boleta 123" value="${esc(f.description||'')}"></label>
+  <label>Descripción / respaldo<input name="description" maxlength="120" required placeholder="Ej.: pago lavado efectivo, boleta 123" value="${esc(f.description||'')}"></label>
  </div><button type="submit"${s.busy?' disabled':''}>Registrar en Caja</button></form>`;
 }
 async function cashSubmit(el,form){
@@ -222,8 +222,9 @@ async function cashSubmit(el,form){
  if(carTxt&&!v){s.message='Elige un auto de la lista (patente, marca o modelo).';draw(el);return;}
  if(C&&C.vehicleOperation&&!v){s.message='Ese concepto es de auto: indica la patente.';draw(el);return;}
  s.busy=true;s.message='Guardando en Caja…';draw(el);
- try{const rid='cash-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-  const saved=await config.manualAdd(acc.id,rid,[{date:f.date,direction:f.direction,amount:Number(f.amount),description:f.description,conceptId:link?'':(f.conceptId||''),vehicleId:v&&C&&C.vehicleOperation?String(v.id):''}]);
+ try{const rid='cash-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),vid=v&&C&&C.vehicleOperation?String(v.id):'',cid=link?'':(f.conceptId||'');
+  const saved=config.cashEntry?[await config.cashEntry({accountId:acc.id,date:f.date,direction:f.direction,amount:Number(f.amount),conceptId:cid,vehicleId:vid,note:f.description})].filter(Boolean)
+   :await config.manualAdd(acc.id,rid,[{date:f.date,direction:f.direction,amount:Number(f.amount),description:f.description,conceptId:cid,vehicleId:vid}]);
   addMovements(saved);s.cashForm=null;s.busy=false;s.err='';s.message='Registrado en Caja.';draw(el);
   if(link&&saved[0]){const m=s.movements.find(x=>x.id===saved[0].id)||saved[0];linkDialog(el,root.OCCaja.classify(m,C,null,s.inventory.map(x=>({...x,id:x.id}))));}
  }catch(e){s.busy=false;s.message=e.message;s.err=e.message;draw(el);}

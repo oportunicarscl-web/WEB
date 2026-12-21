@@ -129,6 +129,8 @@
    async saveMpToken(t){return call('saveMpToken',t);},
    async syncMercadoPago(fase){return call('syncMercadoPago',{fase});},
    async reloadMovements(){const l=await call('load');return store.replaceMovements(l);},
+   // Registro manual en Caja (efectivo) para cualquier usuario: usa el mismo camino que el atajo; en Caja queda confirmado y suma al saldo.
+   async cashEntry(f){const rid='caja-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);const raw=await call('quick',{requestId:rid,accountId:f.accountId,date:f.date,direction:f.direction,amount:f.amount,conceptId:f.conceptId||'',vehicleId:f.vehicleId||'',note:f.note||''});return store.addRaw(raw);},
    async quickEdit(m,f){const raw=await call('quickEdit',{id:m.id,expectedVersion:m.version,...f});store.patchRaw(m.id,raw);return store.mapped(m.id);},
    async quickVoid(m){await call('quickVoid',{id:m.id,expectedVersion:m.version});store.patchRaw(m.id,{estado_registro:'ANULADO'});return true;},
    async editMovement(m,fields){const raw=await call('movEdit',{id:m.id,expectedVersion:m.version,fields});store.patchRaw(m.id,raw);return store.mapped(m.id);},
