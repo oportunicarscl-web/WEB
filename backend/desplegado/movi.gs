@@ -184,6 +184,9 @@ function ocActor_(token){
   if(matches.length!==1)throw Error('Tu usuario no está configurado correctamente en Google.');
   const row=matches[0],roles={OPERACIONES:'operativo',SOCIO:'gerencial',ADMINISTRADOR:'administrador',FINANZAS:'finanzas'};
   if(!ocProd_(row)||row.estado_registro!=='ACTIVO'||row.habilitado!=='SI'||!Object.prototype.hasOwnProperty.call(roles,row.rol)||String(row.email).trim().toLowerCase()!==String(u.email||'').toLowerCase())throw Error('Tu usuario no está habilitado en Google.');
+  // José Tomás (JT): edita y ve todo, como Administración (pedido de gerencia, dic-2026).
+  const jt=/^(jt|jos[eé]\s*tom[aá]s)\b/i.test(String(row.nombre||'').trim())||/^(jt|jtomas|josetomas|jose\.tomas|jt\.)/i.test(String(row.email||''));
+  if(jt)return {id:u.id,name:row.nombre,role:'administrador',manage:true};
   return {id:u.id,name:row.nombre,role:roles[row.rol],manage:row.rol==='SOCIO'||row.rol==='ADMINISTRADOR'};
 }
 function ocConcept_(r){return {id:String(r.concepto_id),name:String(r.nombre),category:String(r.categoria),nature:String(r.naturaleza),cost:String(r.tipo_costo),recurring:r.recurrente==='SI',vehicleOperation:String(r.operacion_auto||''),version:Number(r.version)};}

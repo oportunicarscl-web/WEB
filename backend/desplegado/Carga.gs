@@ -1880,23 +1880,50 @@ function osOficial_(opt){
 }
 
 // ---- Transferencias entre cuentas propias: se detectan solas ----
-// Regla: la contraparte del movimiento es Oportuni Cars (nombre o RUT 78.331.651-K), sin contar el «desde OPORTUNI CARS SPA, 078331651K»
-// que BICE pone como origen en todas las transferencias salientes. Si se encuentra, también se marca su contraparte en la otra cuenta
-// propia (mismo monto, sentido contrario, ±3 días, sin concepto). Solo toca movimientos sin concepto; nunca reclasifica lo ya asignado.
-function ocOwnTransferText_(d){const s=String(d||'').replace(/desde\s+OPORTUNI\s+CARS\s+SPA\.?,?\s*0?78\.?331\.?651-?K/ig,' ');return /oportuni\s*cars|78\.?331\.?651-?k/i.test(s);}
+// Regla: solo entre cuentas del RUT de Oportuni Cars (Mercado Pago y BICE) o la Caja; Scotiabank Personal no es de la empresa.
+// La contraparte del movimiento debe ser Oportuni Cars (nombre o RUT 78.331.651-K). No cuentan las menciones de la propia
+// cuenta: «desde OPORTUNI CARS SPA, 078331651K» (origen que BICE pone en las salidas) ni «… a Oportuni Cars Spa Rut 78.331.651-K»
+// (destino que BICE pone en los abonos de terceros: ahí quien paga es otro). Si se encuentra, también se marca su contraparte en la
+// otra cuenta propia (mismo monto, sentido contrario, ±3 días, sin concepto). Solo toca movimientos sin concepto; nunca reclasifica
+// lo asignado por una persona. Lo que la detección marcó antes y ya no cumple la regla (y nadie tocó después) vuelve a «Por completar».
+const OC_CUENTAS_PROPIAS={'CTA-MERCADO-PAGO':1,'CTA-BANCO-CHILE':1,'CTA-CAJA':1};
+function ocOwnTransferText_(d,dir){
+ let s=String(d||'').replace(/desde\s+OPORTUNI\s+CARS(\s+SPA)?\.?,?\s*0?78\.?331\.?651-?K/ig,' ');
+ if(dir!=='SALIDA')s=s.replace(/\ba\s+OPORTUNI\s+CARS(\s+SPA)?\.?,?\s*(Rut\s*)?0?78\.?331\.?651-?K/ig,' ');
+ return /oportuni\s*cars|78\.?331\.?651-?k/i.test(s);
+}
+function ocAutoTransferMarks_(){ // movimiento → fecha (ms) en que la detección automática lo marcó
+ const out={};let t;try{t=osTable_('AUDITORIA_SISTEMA');}catch(e){return out;}
+ t.rows.filter(r=>r.accion==='TRANSFERENCIA_AUTOMATICA').forEach(r=>{
+  const f=Date.parse(r.fecha)||0;let ids=String(r.registro_id||'').split(',');
+  try{const d=JSON.parse(r.detalle||'{}');if(Array.isArray(d.ids))ids=d.ids;}catch(e){}
+  ids.forEach(id=>{id=String(id).trim();if(id)out[id]=Math.max(out[id]||0,f);});
+ });
+ return out;
+}
 function ocAutoTransfers_(actor){
  actor=actor||{id:'SISTEMA_TRANSFERENCIAS'};
- const cs=ocTable_('OC_MAESTROS_ID','CONCEPTOS_CAJA').rows.filter(c=>c.concepto_id==='TRANSFERENCIA'&&c.habilitado==='SI');if(cs.length!==1)return {marcados:0,ids:[]};
+ const cs=ocTable_('OC_MAESTROS_ID','CONCEPTOS_CAJA').rows.filter(c=>c.concepto_id==='TRANSFERENCIA'&&c.habilitado==='SI');if(cs.length!==1)return {marcados:0,ids:[],revertidos:0};
  const c=ocConcept_(cs[0]),fin=ocTable_('OC_FINANZAS_ID','MOVIMIENTOS_BANCARIOS');
  const day=r=>Date.parse(osDate_(osClean_(r).fecha_operacion)||'');
- const free=fin.rows.filter(r=>ocProd_(r)&&!String(r.concepto_id||'').trim()&&['ENTRADA','SALIDA'].indexOf(r.direccion)>=0&&Number(r.monto)>0);
- const mark={},seeds=free.filter(r=>ocOwnTransferText_(r.descripcion));
+ const own=r=>ocProd_(r)&&OC_CUENTAS_PROPIAS[String(r.cuenta_id)]&&['ENTRADA','SALIDA'].indexOf(r.direccion)>=0&&Number(r.monto)>0;
+ // 1) Deshacer marcas automáticas anteriores que no cumplen la regla vigente (solo si nadie las tocó después).
+ const marks=ocAutoTransferMarks_(),prev=fin.rows.filter(r=>ocProd_(r)&&String(r.concepto_id)==='TRANSFERENCIA'&&marks[r.movimiento_id]&&(Date.parse(r.updated_at)||0)<=marks[r.movimiento_id]+120000);
+ const valid={},seedOk=r=>own(r)&&ocOwnTransferText_(r.descripcion,r.direccion);
+ prev.filter(seedOk).forEach(a=>{valid[a.movimiento_id]=1;const b=prev.find(x=>x.movimiento_id!==a.movimiento_id&&own(x)&&x.cuenta_id!==a.cuenta_id&&x.direccion!==a.direccion&&Number(x.monto)===Number(a.monto)&&Math.abs(day(x)-day(a))<=3*864e5);if(b)valid[b.movimiento_id]=1;});
+ const undo=prev.filter(r=>!valid[r.movimiento_id]);
+ undo.forEach(r=>ocPatchRow_(fin,r._row,ocBump_(r,actor,{concepto_id:'',concepto_nombre:'',concepto_version:'',categoria:'',naturaleza:'',tipo_costo:'',recurrente:'',operacion_auto:'',vehiculo_id:'',estado_clasificacion:'PENDIENTE'})));
+ if(undo.length&&typeof osAudit_==='function')osAudit_(actor,'TRANSFERENCIA_AUTOMATICA_REVERTIDA','MOVIMIENTOS_BANCARIOS',undo.map(r=>r.movimiento_id).join(',').slice(0,900),{revertidos:undo.length,ids:undo.map(r=>r.movimiento_id)});
+ const undone={};undo.forEach(r=>{undone[r.movimiento_id]=1;});
+ // 2) Marcar las nuevas.
+ const free=fin.rows.filter(r=>own(r)&&(undone[r.movimiento_id]||!String(r.concepto_id||'').trim()));
+ const mark={},seeds=free.filter(r=>ocOwnTransferText_(r.descripcion,r.direccion));
  seeds.forEach(r=>{mark[r.movimiento_id]=r;});
  seeds.forEach(a=>{const da=day(a);const b=free.find(x=>!mark[x.movimiento_id]&&x.cuenta_id!==a.cuenta_id&&x.direccion!==a.direccion&&Number(x.monto)===Number(a.monto)&&Math.abs(day(x)-da)<=3*864e5);if(b)mark[b.movimiento_id]=b;});
  const ids=Object.keys(mark);
  ids.forEach(id=>{const r=mark[id];ocPatchRow_(fin,r._row,ocBump_(r,actor,{concepto_id:c.id,concepto_nombre:c.name,concepto_version:c.version,categoria:c.category,naturaleza:c.nature,tipo_costo:c.cost,recurrente:c.recurring?'SI':'NO',operacion_auto:'',vehiculo_id:'',estado_clasificacion:'CLASIFICADO'}));});
- if(ids.length&&typeof osAudit_==='function')osAudit_(actor,'TRANSFERENCIA_AUTOMATICA','MOVIMIENTOS_BANCARIOS',ids.join(',').slice(0,900),{marcados:ids.length});
- return {marcados:ids.length,ids:ids};
+ if(ids.length&&typeof osAudit_==='function')osAudit_(actor,'TRANSFERENCIA_AUTOMATICA','MOVIMIENTOS_BANCARIOS',ids.join(',').slice(0,900),{marcados:ids.length,ids:ids});
+ return {marcados:ids.length,ids:ids,revertidos:undo.length,revertidosIds:undo.map(r=>r.movimiento_id)};
 }
 function detectarTransferenciasPropias(){const r=ocAutoTransfers_();console.log(JSON.stringify(r));return r;}
 
