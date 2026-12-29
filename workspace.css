@@ -353,3 +353,6 @@ body.workspace-open{
 @media (max-width:600px){.tb-heroes,.tb-tiles{grid-template-columns:1fr}.tb-hero strong{font-size:28px}}
 #oc-workspace #oc-mail a.ml-btn{display:inline-flex;align-items:center;padding:10px 16px;border-radius:8px;text-decoration:none;border:1px solid #3b2f21;background:#3b2f21;color:#fff9ed;min-height:40px}
 .cn-cashbox{margin:14px 0;border-left:4px solid #c8a26b}.cn-cashbox h3{margin:0 0 4px}.cn-cashbox button[type=submit]{margin-top:12px}
+
+/* Dividir pago: partes con sentido propio («Entra» / «Sale (resta)») */
+.oc-dialog .cn-sp-row{display:flex;gap:6px;align-items:center}.oc-dialog .cn-sp-row select{flex:0 0 auto;max-width:9.5em}.oc-dialog .cn-sp-row input{flex:1 1 auto;min-width:0}

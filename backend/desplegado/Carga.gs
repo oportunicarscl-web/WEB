@@ -845,17 +845,22 @@ function ocMovSplit_(p,actor){
  const t=ocTable_('OC_FINANZAS_ID','MOVIMIENTOS_BANCARIOS'),r=ocMovRow_(t,p.id);
  if(Number(r.version||1)!==Number(p.expectedVersion))throw Error('El movimiento cambió. Recarga antes de dividir.');
  const total=Number(r.monto);if(!Number.isSafeInteger(total)||total<=1)throw Error('El movimiento no tiene un monto que dividir.');
+ // Cada parte es un monto con signo respecto del movimiento: positivo = mismo sentido; negativo = sentido contrario
+ // (p. ej. la comisión de un link de pago dentro de un ingreso). La suma con signo debe dar exactamente el monto original.
  const parts=Array.isArray(p.parts)?p.parts.map(Number):[];
  if(parts.length<2||parts.length>20)throw Error('Divide en 2 a 20 partes.');
- if(parts.some(x=>!Number.isSafeInteger(x)||x<=0))throw Error('Cada parte debe ser un monto mayor que cero.');
- if(parts.reduce((a,b)=>a+b,0)!==total)throw Error('Las partes deben sumar exactamente '+total+'.');
+ if(parts.some(x=>!Number.isSafeInteger(x)||x===0))throw Error('Cada parte debe ser un monto distinto de cero.');
+ if(parts.some(x=>x<0)&&['ENTRADA','SALIDA'].indexOf(String(r.direccion))<0)throw Error('Define si el movimiento es ingreso o egreso antes de dividirlo con partes de signo contrario.');
+ if(!parts.some(x=>x>0))throw Error('Al menos una parte debe ir en el mismo sentido del movimiento.');
+ if(parts.reduce((a,b)=>a+b,0)!==total)throw Error('Las partes deben sumar exactamente '+total+' (las de sentido contrario restan).');
+ const opuesto=String(r.direccion)==='ENTRADA'?'SALIDA':'ENTRADA';
  if(r.prestamo_id||r.socio||r.aporte_id)throw Error('Deshaz la asignación de aporte o préstamo antes de dividir.');
  try{if(ocTable_('OC_FINANZAS_ID','IMPUTACIONES_SUELDO').rows.some(x=>ocProd_(x)&&String(x.movimiento_id)===String(r.movimiento_id)))throw Error('IMP');}catch(e){if(e.message==='IMP')throw Error('Quita la imputación en Liquidaciones antes de dividir.');}
  const now=new Date().toISOString(),tag=Utilities.getUuid().slice(0,4),n=parts.length,base=String(r.movimiento_id),desc=String(r.descripcion||r.referencia||'Movimiento').replace(/^✂ \d+\/\d+ · /,'');
- const keepConcept=!!r.concepto_id&&['APORTE_CAPITAL','PRESTAMO'].indexOf(String(r.naturaleza))<0;
+ const keepBase=!!r.concepto_id&&['APORTE_CAPITAL','PRESTAMO'].indexOf(String(r.naturaleza))<0;
  const out=parts.map((monto,i)=>{
-  const id=base+'-D'+(i+1)+tag;
-  const row={movimiento_id:id,cuenta_id:r.cuenta_id,fecha_operacion:r.fecha_operacion,fecha_original:r.fecha_original||'',moneda:r.moneda||'CLP',direccion:r.direccion||'',monto:monto,
+  const id=base+'-D'+(i+1)+tag,contra=monto<0,keepConcept=keepBase&&!contra;monto=Math.abs(monto);
+  const row={movimiento_id:id,cuenta_id:r.cuenta_id,fecha_operacion:r.fecha_operacion,fecha_original:r.fecha_original||'',moneda:r.moneda||'CLP',direccion:contra?opuesto:(r.direccion||''),monto:monto,
    descripcion:'✂ '+(i+1)+'/'+n+' · '+desc,referencia:base,hash_origen:'DIV|'+id,ambiente:'PRODUCCION',estado_registro:'ACTIVO',origen:'CALCULO',calidad:r.calidad||'',
    monto_confirmado:r.monto_confirmado||'NO',incluir_en_saldo:r.incluir_en_saldo||'NO',tipo_fuente:r.tipo_fuente||'',estado_fuente:r.estado_fuente||'',estado_importacion:'DIVISION',
    concepto_id:keepConcept?r.concepto_id:'',concepto_nombre:keepConcept?r.concepto_nombre:'',concepto_version:keepConcept?r.concepto_version:'',categoria:keepConcept?r.categoria:'',naturaleza:keepConcept?r.naturaleza:'',tipo_costo:keepConcept?r.tipo_costo:'',recurrente:keepConcept?r.recurrente:'',operacion_auto:keepConcept?r.operacion_auto:'',vehiculo_id:'',

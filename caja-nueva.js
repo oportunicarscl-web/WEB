@@ -414,27 +414,32 @@ async function linkDialog(el,next,select,onDone){
   d.close();if(onDone)onDone(f);else persist(el,{...next,...f});};
 }
 // Editar todo lo editable: lo ingresado por personas entero; lo del banco / Mercado Pago solo ingreso-egreso, concepto y auto.
-// Dividir pago: N partes que suman exactamente el monto. La última parte se completa sola con lo que falta.
+// Dividir pago: N partes que suman exactamente el monto. Cada parte puede ir en el mismo sentido («Entra» en un ingreso)
+// o en el contrario («Sale»: p. ej. la comisión de un link de pago), que resta. La última se completa sola con lo que falta.
 function splitDialog(el,m){
  const total=Number(m.amount);
  const d=document.createElement('dialog');d.className='oc-dialog';d.dataset.cnDialog='';
  d.innerHTML=`<form><h2>Dividir pago</h2><p>${esc(m.account)} · ${esc(fmtDate(m.date))} · ${esc(m.description)} · <b>${money(total)}</b></p>
   <p><small>El pago se reemplaza por varias partes (marcadas «✂ 1/3», «✂ 2/3»…) que se asignan por separado: concepto, auto, etc. Solo las partes suman en la caja. Se puede deshacer con «Unir división».</small></p>
+  <p><small><b>Ingreso con comisión</b> (link de pago): pon primero la comisión y márcala «${m.direction===SAL?'Entra':'Sale'}»; la última parte se completa sola con el monto bruto. El saldo de la cuenta no cambia.</small></p>
   <div class="oc-caja-form"><label>¿En cuántas partes?<input id="cn-sp-n" type="number" min="2" max="20" step="1" value="2" required></label></div>
   <div id="cn-sp-parts" class="oc-caja-form"></div><p id="cn-sp-sum"></p><p role="status"></p>
   <button type="submit">Dividir</button> <button type="button" id="cn-cancel">Cancelar</button></form>`;
  document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();d.querySelector('#cn-cancel').onclick=()=>d.close();
  const box=d.querySelector('#cn-sp-parts'),nIn=d.querySelector('#cn-sp-n'),sumEl=d.querySelector('#cn-sp-sum'),btn=d.querySelector('[type=submit]');
  const inputs=()=>[...box.querySelectorAll('input')];
- const paint=()=>{const xs=inputs(),last=xs[xs.length-1],rest=xs.slice(0,-1).reduce((a,i)=>a+(Number(i.value)||0),0);last.value=String(total-rest);
+ const sign=i=>{const x=box.querySelectorAll('select')[i];return x&&x.value==='-'?-1:1;};
+ const signed=()=>inputs().map((x,i)=>sign(i)*(Number(x.value)||0));
+ const paint=()=>{const xs=inputs(),last=xs[xs.length-1],rest=xs.slice(0,-1).reduce((a,x,i)=>a+sign(i)*(Number(x.value)||0),0);last.value=String(total-rest);
   const ok=xs.every(i=>Number.isSafeInteger(Number(i.value))&&Number(i.value)>0);
-  sumEl.innerHTML=`Suma ${money(xs.reduce((a,i)=>a+Number(i.value||0),0))} de ${money(total)} ${ok?'<b class="cn-ok">· cuadra</b>':'<b class="cn-bad">· cada parte debe ser mayor que cero</b>'}`;btn.disabled=!ok;};
+  sumEl.innerHTML=`Suma ${money(signed().reduce((a,b)=>a+b,0))} de ${money(total)} ${ok?'<b class="cn-ok">· cuadra</b>':'<b class="cn-bad">· cada parte debe ser mayor que cero (la última se completa sola)</b>'}`;btn.disabled=!ok;};
  const build=()=>{const n=Math.max(2,Math.min(20,Math.floor(Number(nIn.value)||2))),each=Math.floor(total/n);
-  box.innerHTML=Array.from({length:n},(_,i)=>`<label>Parte ${i+1}${i===n-1?' (se completa sola)':''}<input type="number" min="1" step="1" inputmode="numeric" value="${each}"${i===n-1?' readonly':''}></label>`).join('');
-  inputs().slice(0,-1).forEach(i=>i.oninput=paint);paint();};
+  const same=m.direction===SAL?'Sale':'Entra',other=m.direction===SAL?'Entra':'Sale';
+  box.innerHTML=Array.from({length:n},(_,i)=>`<label>Parte ${i+1}${i===n-1?' (se completa sola)':''}<span class="cn-sp-row"><select aria-label="Sentido de la parte ${i+1}"${i===n-1?' disabled':''}><option value="+">${same}</option><option value="-">${other} (resta)</option></select><input type="number" min="1" step="1" inputmode="numeric" value="${each}"${i===n-1?' readonly':''}></span></label>`).join('');
+  inputs().slice(0,-1).forEach(i=>i.oninput=paint);box.querySelectorAll('select').forEach(x=>x.onchange=paint);paint();};
  nIn.oninput=build;build();
- d.querySelector('form').onsubmit=async e=>{e.preventDefault();const st=d.querySelector('[role=status]'),parts=inputs().map(i=>Number(i.value));
-  if(parts.reduce((a,b)=>a+b,0)!==total||parts.some(x=>!(x>0))){st.textContent='Las partes deben sumar exactamente el total.';return;}
+ d.querySelector('form').onsubmit=async e=>{e.preventDefault();const st=d.querySelector('[role=status]'),parts=signed();
+  if(parts.reduce((a,b)=>a+b,0)!==total||inputs().some(x=>!(Number(x.value)>0))||!parts.some(x=>x>0)){st.textContent='Las partes deben sumar exactamente el total (las de sentido contrario restan).';return;}
   btn.disabled=true;st.textContent='Dividiendo…';
   try{const kids=await config.splitMovement(m,parts);removeMovement(m.id);s.sel.delete(m.id);addMovements(kids);d.close();s.message=`Pago dividido en ${kids.length} partes: asígnalas como cualquier movimiento.`;draw(el);}
   catch(err){st.textContent=err.message;btn.disabled=false;}};
