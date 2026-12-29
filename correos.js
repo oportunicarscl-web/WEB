@@ -18,6 +18,8 @@ async function load(el){
 }
 function take(data){s.data=data;s.draft=clone(data.config);s.dirty=false;if(data.warning){s.message=data.warning;s.tone='warn';}}
 const fmtAt=iso=>{const d=new Date(iso);return isNaN(d)?esc(iso):d.toLocaleString('es-CL',{timeZone:'America/Santiago',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});};
+// ¿Apps Script está revisando la cola de Gmail? (si no, lo «en cola» nunca sale)
+function colaViva(){const g=(s.data&&s.data.channels&&s.data.channels.gmail)||{};return !g.queue||!!(g.lastPoll&&Date.now()-Date.parse(g.lastPoll)<3600000);}
 function chip(on,yes,no){return '<span class="oc-chip '+(on?'oc-chip-ok':'oc-chip-warn')+'">'+(on?yes:no)+'</span>';}
 function status(){
  const d=s.data||{},c=s.draft;
@@ -27,7 +29,7 @@ function status(){
   '<div><small>Próximo envío</small><b>'+esc(s.dirty?'Guarda para recalcular':next)+'</b></div>'+
   '<div><small>Próximo mensual</small><b>'+esc(s.dirty?'Guarda para recalcular':d.nextMensual?d.nextMensual.label:c.mensual&&c.mensual.enabled?'—':'Pausado')+'</b></div>'+
   '<div><small>Destinatarios activos</small><b>'+c.recipients.filter(r=>r.active).length+'</b></div>'+
-  '<div><small>Último envío</small><b>'+(d.log&&d.log[0]?fmtAt(d.log[0].at)+' '+(d.log[0].ok?'✓':'✗'):'Nunca')+'</b></div>'+
+  '<div><small>Último envío</small><b>'+(d.log&&d.log[0]?fmtAt(d.log[0].at)+' '+(d.log[0].state==='EN_COLA'?(colaViva()?'· en cola':'· retenido, Gmail sin activar'):d.log[0].ok?'✓':'✗'):'Nunca')+'</b></div>'+
   '<div><small>Remitente</small><b>'+esc(d.sender||'Cuenta de Google del sistema')+'</b></div></div>';
 }
 function form(){
@@ -93,7 +95,7 @@ function history(){
  const log=(s.data&&s.data.log)||[];
  const kind={AUTO:'Programado',MANUAL:'Manual',PRUEBA:'Prueba'},tipo=e=>e.tipo==='MENSUAL'?' · mensual':' · semanal';
  return '<section class="oc-card ml-card"><h2>Historial de envíos</h2>'+(!log.length?'<p class="lq-empty">Todavía no se ha enviado ningún correo.</p>':
-  '<div class="oc-table-scroll"><table class="lq-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Destinatarios</th><th>Estado</th></tr></thead><tbody>'+log.map(e=>'<tr><td>'+fmtAt(e.at)+'</td><td>'+esc((kind[e.kind]||e.kind)+tipo(e))+'</td><td>'+esc((e.to||[]).join(', '))+'</td><td>'+(e.state==='EN_COLA'?'<span class="oc-chip oc-chip-warn">En cola</span><small>Sale por Gmail en los próximos 15 min</small>':e.ok?'<span class="oc-chip oc-chip-ok">Enviado</span>':'<span class="oc-chip oc-chip-bad">Error</span><small>'+esc(e.error)+'</small>')+'</td></tr>').join('')+'</tbody></table></div>')+'</section>';
+  '<div class="oc-table-scroll"><table class="lq-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Destinatarios</th><th>Estado</th></tr></thead><tbody>'+log.map(e=>'<tr><td>'+fmtAt(e.at)+'</td><td>'+esc((kind[e.kind]||e.kind)+tipo(e))+'</td><td>'+esc((e.to||[]).join(', '))+'</td><td>'+(e.state==='EN_COLA'?(colaViva()?'<span class="oc-chip oc-chip-warn">En cola</span><small>Sale por Gmail en los próximos 15 min</small>':'<span class="oc-chip oc-chip-bad">No enviado</span><small>Retenido en la cola: Gmail no está activado (ver Canal de envío)</small>'):e.ok?'<span class="oc-chip oc-chip-ok">Enviado</span>':'<span class="oc-chip oc-chip-bad">Error</span><small>'+esc(e.error)+'</small>')+'</td></tr>').join('')+'</tbody></table></div>')+'</section>';
 }
 // Vista previa: mismo motor y mismos datos que el envío (cargados al iniciar sesión).
 function previewHtml(){
