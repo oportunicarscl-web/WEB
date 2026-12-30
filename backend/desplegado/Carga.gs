@@ -1554,10 +1554,11 @@ const OC_MAIL_CONFIG='OC_MAIL_CONFIG',OC_MAIL_LAST='OC_MAIL_LAST',OC_MAIL_LAST_M
 const OC_MAIL_TZ='America/Santiago',OC_LARK='OC_LARK_MAIL',OC_LARK_SCOPE='mail:user_mailbox.message:send offline_access';
 
 function ocMailExtra_(p,actor){
- const actions=['mailLoad','mailSave','mailSend','mailPreview','mailLarkSave','mailLarkStart','mailLarkDisconnect'];
+ const actions=['mailLoad','mailSave','mailSend','mailPreview','mailLarkSave','mailLarkStart','mailLarkDisconnect','integraciones'];
  if(actions.indexOf(p.action)<0)return undefined;
  if(!ocIsAdminUser_(actor))throw Error('Correos: acceso solo para Alex.');
  if(p.action==='mailLoad')return ocMailState_(actor);
+ if(p.action==='integraciones')return ocIntegraciones_();
  if(p.action==='mailSave')return ocMailSave_(p,actor);
  if(p.action==='mailSend')return ocMailSendNow_(p,actor);
  if(p.action==='mailPreview'){const m=ocMailBuild_(OCCorreoCore.normalize(Object.assign({},p.config||ocMailConfig_(),{enabled:false})),p.tipo);return {subject:m.subject,html:p.html?m.html:undefined,bytes:m.html.length,text:m.text,period:m.period,alerts:m.alerts||null,cuentas:m.cuentas||null};}
@@ -1640,13 +1641,17 @@ function ocMailDeliver_(cfg,to,kind,by,tipo){
  const entry={at:new Date().toISOString(),day:ocMailNow_().day,kind:kind,tipo:tipo==='MENSUAL'?'MENSUAL':'SEMANAL',by:String(by||''),to:to,subject:'',ok:false,error:''};
  try{
   const mail=ocMailBuild_(cfg,tipo);entry.subject=mail.subject;
-  const subject=(kind==='PRUEBA'?'[Prueba] ':'')+mail.subject;entry.channel=cfg.channel||'GMAIL';
-  if(entry.channel==='LARK')ocLarkSend_(to,subject,mail.html,mail.text);
-  else if(ocMailEnSupabase_()){
-   // ocLog une la fila de la cola con esta línea del historial (Supabase la quita antes de entregarla a Apps Script).
-   MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars',ocLog:entry.at});entry.state='EN_COLA';
-  }
-  else MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars'});
+  const subject=(kind==='PRUEBA'?'[Prueba] ':'')+mail.subject;
+  // Respaldo entre canales: si Gmail no está revisando la cola y Lark está conectado, sale por Lark; si Lark falla, va a la cola de Gmail.
+  const sb=ocMailEnSupabase_(),lk=ocMailLarkInfo_(),larkOk=!!(lk.connected&&lk.hasSecret&&lk.appId),gmailOk=!sb||ocMailGmailCola_().polling;
+  const gmail=()=>{if(sb){MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars',ocLog:entry.at});entry.state='EN_COLA';}else MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars'});};
+  let ch=cfg.channel==='LARK'?'LARK':'GMAIL';
+  if(ch==='GMAIL'&&!gmailOk&&larkOk){ch='LARK';entry.fallback='Gmail no está activado: salió por Lark.';}
+  entry.channel=ch;
+  if(ch==='LARK'){
+   try{ocLarkSend_(to,subject,mail.html,mail.text);}
+   catch(e){if(!gmailOk)throw e;entry.channel='GMAIL';entry.fallback='Lark falló ('+String(e&&e.message||e).slice(0,120)+'): salió por Gmail.';gmail();}
+  }else gmail();
   entry.ok=true;
  }catch(e){entry.error=String(e&&e.message||e);if(/script\.send_mail|permiso para llamar a MailApp|permission to call MailApp/i.test(entry.error))entry.error='Falta autorizar Gmail: en Correos › Canal de envío pulsa «Autorizar Gmail» con la cuenta dueña del sistema.';}
  const log=ocMailJson_(OC_MAIL_LOG,[]);log.unshift(entry);ocMailProps_().setProperty(OC_MAIL_LOG,JSON.stringify(log.slice(0,30)));
@@ -1659,7 +1664,7 @@ function enviarCorreosProgramados(){
  try{
   const cfg=ocMailConfig_(),now=ocMailNow_(),last=ocMailJson_(OC_MAIL_LAST,null);
   // Lark: mantiene viva la conexión renovando el token cada 2 días aunque no toque enviar (el refresh token vence si no se usa).
-  if(cfg.channel==='LARK'){try{const l=ocLarkGet_();if(l.refresh&&Date.now()-Number(l.refreshedAt||0)>2*86400000)ocLarkAccess_(true);}catch(e){}}
+  {try{const l=ocLarkGet_();if(l.refresh&&Date.now()-Number(l.refreshedAt||0)>2*86400000)ocLarkAccess_(true);}catch(e){}}
   const to=cfg.recipients.filter(r=>r.active).map(r=>r.email),out={enviado:false};
   // Se marca antes de enviar: si falla, queda en el historial y no se reintenta cada hora.
   if(OCCorreoCore.due(cfg,now,last)){
@@ -1689,6 +1694,13 @@ function probarCorreoSemanal(){
 // ---------- Canales de envío ----------
 function ocMailRedirect_(){try{return String(ScriptApp.getService().getUrl()||'').replace(/\/dev$/,'/exec');}catch(e){return '';}}
 // Estado de cada canal para la pantalla de Correos. Nunca devuelve el App Secret ni los tokens.
+// Configuración › Claves e integraciones: estado de cada conexión, sin devolver nunca un secreto (solo los 4 últimos caracteres).
+function ocIntegraciones_(){
+ const P=k=>{try{return typeof osMpProp_==='function'?osMpProp_(k):(ocMailProps_().getProperty(k)||'');}catch(e){return '';}},end=v=>v?String(v).slice(-4):'';
+ const tok=P('MP_ACCESS_TOKEN'),cid=P('MP_CLIENT_ID'),csec=P('MP_CLIENT_SECRET'),pk=P('MP_PUBLIC_KEY');
+ const ch=ocMailChannels_();
+ return {mp:{token:!!tok,tokenEnd:end(tok),publicKey:!!pk,publicKeyEnd:end(pk),clientId:!!cid,clientIdEnd:end(cid),clientSecret:!!csec,renovable:!!(cid&&csec),lastSync:P('OC_MP_LAST_SYNC')},lark:ch.lark,gmail:ch.gmail,canal:ocMailConfig_().channel||'GMAIL'};
+}
 function ocMailChannels_(){
  if(ocMailEnSupabase_())return {gmail:ocMailGmailCola_(),lark:ocMailLarkInfo_()};
  const gmail={authorized:null,url:''};

@@ -29,7 +29,7 @@ async function socios(force){
  return pending;
 }
 function markup(){return '<div id="oc-config-extra"></div>';}
-function mount(parent){const el=parent.querySelector('#oc-config-extra');if(!el||!s)return;draw(el);if(!cache)socios().then(()=>draw(el),e=>{s.message=e.message;draw(el);});}
+function mount(parent){const el=parent.querySelector('#oc-config-extra');if(!el||!s)return;draw(el);if(!cache)socios().then(()=>draw(el),e=>{s.message=e.message;draw(el);});if(config.isAdmin&&!s.integ&&!s.iloading){s.iloading=true;loadInteg(el).finally(()=>{s.iloading=false;});}}
 const concepts=()=>root.OCCajaNueva?.snapshot()?.concepts||[];
 // Mismo criterio que el Resumen (system-core): aportes de capital que son ingreso, con monto, en la caja.
 const aportes=()=>(root.OCCajaNueva?.snapshot()?.movements||[]).filter(m=>m.classification?.nature==='APORTE_CAPITAL'&&m.direction==='ENTRADA'&&Number.isFinite(m.amount));
@@ -38,6 +38,7 @@ function draw(el){
  const list=cache||[],names=new Set(list.map(x=>norm(x.nombre))),ap=aportes(),bad=ap.filter(m=>!names.has(norm(m.socio)));
  const by={};ap.filter(m=>names.has(norm(m.socio))).forEach(m=>{const k=list.find(x=>norm(x.nombre)===norm(m.socio)).nombre;by[k]=(by[k]||0)+m.amount;});
  el.innerHTML=`${s.message?`<p role="status">${esc(s.message)}</p>`:''}
+ ${config.isAdmin?integ():''}
  <section class="oc-card"><h2>Socios</h2><p>Lista cerrada para asignar los aportes de capital (siempre ingresos).</p>
   ${cache?`<div class="oc-table-scroll"><table class="lq-table"><thead><tr><th>Socio</th><th>Aportado (caja)</th><th>Estado</th><th></th></tr></thead><tbody>${list.map(x=>`<tr><td><b>${esc(x.nombre)}</b></td><td>${money(by[x.nombre]||0)}</td><td>${x.habilitado==='NO'?'Deshabilitado':'Activo'}</td><td><button data-cf-socio="${esc(x.socio_id)}">Editar</button></td></tr>`).join('')||'<tr><td colspan="4">Aún no hay socios.</td></tr>'}</tbody></table></div>
   <p><button id="cf-socio-new"${s.busy?' disabled':''}>Agregar socio</button></p>`:'<p>Cargando socios…</p>'}
@@ -54,6 +55,55 @@ function draw(el){
  wire(el);
 }
 // Costo de estacionamiento: sobre N días de inventario, cada día extra suma el valor por día al costo del auto.
+// ---- Claves e integraciones (solo Alex): todo lo que cambia si se rota una clave, en un solo lugar. Los secretos nunca se muestran.
+const chipI=(ok,yes,no,warn)=>'<span class="oc-chip '+(ok?'oc-chip-ok':warn?'oc-chip-warn':'oc-chip-bad')+'">'+esc(ok?yes:no)+'</span>';
+const fmtAt=v=>{const d=v?new Date(v):null;return d&&!isNaN(d)?d.toLocaleString('es-CL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'nunca';};
+const saved=(has,endv)=>has?'guardada ····'+endv+' · escribe para reemplazar':'sin guardar';
+function integ(){
+ const d=s.integ,busy=s.ibusy?' disabled':'';
+ if(!d)return `<section class="oc-card" id="cf-integ"><h2>Claves e integraciones</h2><p>${s.ierror?esc(s.ierror):'Cargando estado de las conexiones…'}</p></section>`;
+ const mp=d.mp||{},lk=d.lark||{},gm=d.gmail||{},larkOk=lk.connected&&lk.hasSecret&&lk.appId,gmOk=!gm.queue||gm.polling;
+ return `<section class="oc-card" id="cf-integ"><h2>Claves e integraciones</h2>
+ <p>Si cambia una clave, se reemplaza aquí. Los secretos quedan guardados en el sistema y nunca vuelven a mostrarse (solo sus 4 últimos caracteres).</p>
+ ${s.imsg?`<p role="status"${s.itone==='bad'?' style="color:#922b24"':''}>${esc(s.imsg)}</p>`:''}
+ <h3>Correos</h3>
+ <p>Canal elegido: <b>${d.canal==='LARK'?'Lark Mail':'Gmail'}</b> · Gmail ${chipI(gmOk,'operativo','sin activar')} · Lark ${chipI(larkOk,'conectado'+(lk.account?' ('+lk.account+')':''),lk.appId?'falta conectar la cuenta':'sin configurar',lk.appId)}
+ ${!gmOk&&!larkOk?'<br><b style="color:#922b24">⚠ Ningún canal puede enviar: los correos programados no saldrán.</b>':(!gmOk||!larkOk)?'<br><small>Si el canal elegido no puede enviar, el correo sale automáticamente por el otro.</small>':''}
+ · <a href="?vista=correos">Cambiar canal y destinatarios en Correos</a></p>
+ <h4>Lark Mail</h4>
+ <form id="cf-lark" class="oc-caja-form">
+  <label>App ID<input name="appId" autocomplete="off" value="${esc(lk.appId||'')}" placeholder="cli_…"></label>
+  <label>App Secret<input name="appSecret" type="password" autocomplete="off" placeholder="${esc(saved(lk.hasSecret,lk.secretEnd))}"></label>
+  <label>Región<select name="domain"><option value="larksuite"${lk.domain!=='feishu'?' selected':''}>Lark (larksuite.com)</option><option value="feishu"${lk.domain==='feishu'?' selected':''}>Feishu (feishu.cn)</option></select></label>
+  <p><button type="submit"${busy}>Guardar credenciales de Lark</button> <button type="button" id="cf-lark-conn"${busy}${lk.appId&&lk.hasSecret?'':' disabled title="Guarda primero App ID y App Secret"'}>${lk.connected?'Reconectar cuenta Lark':'Conectar cuenta Lark'}</button> <button type="button" id="cf-integ-re"${busy}>Comprobar</button></p>
+ </form>
+ <p><small>En la app de Lark (open.larksuite.com › tu app › Seguridad › Redirect URLs) debe estar esta dirección: <code>${esc(lk.redirectUri||'')}</code> <button type="button" id="cf-lark-copy">Copiar</button>. Permisos: <code>${esc(lk.scope||'')}</code>.${lk.connectedAt?' Conectada el '+esc(fmtAt(lk.connectedAt))+'.':''}</small></p>
+ <h4>Gmail (oportunicars.cl@gmail.com)</h4>
+ <p>Última revisión de la cola: <b>${esc(fmtAt(gm.lastPoll))}</b>${gm.sender?' · remitente '+esc(gm.sender):''}.<br><small>Gmail envía a través de Apps Script con la clave de respaldo. Si esa clave cambia: en Supabase › SQL ejecuta <code>select valor from app.config where clave='respaldo';</code>, pégala en Apps Script › Configuración › Propiedades como <code>OC_RESPALDO_SECRETO</code> y ejecuta <code>activarRespaldoSupabase</code> con la cuenta oportunicars.cl@gmail.com.${gm.editorUrl?' <a href="'+esc(gm.editorUrl)+'" target="_blank" rel="noopener">Abrir Apps Script</a>':''}</small></p>
+ <h3>Mercado Pago</h3>
+ <p>Access Token ${chipI(mp.token,'guardado ····'+mp.tokenEnd,'falta')} · renovación automática ${chipI(mp.renovable,'activa','sin Client ID/Secret',mp.token)} · última sincronización <b>${esc(fmtAt(mp.lastSync))}</b></p>
+ <form id="cf-mp" class="oc-caja-form">
+  <label>Access Token<input name="accessToken" type="password" autocomplete="off" placeholder="${esc(saved(mp.token,mp.tokenEnd))}"></label>
+  <label>Public Key<input name="publicKey" autocomplete="off" placeholder="${esc(saved(mp.publicKey,mp.publicKeyEnd))}"></label>
+  <label>Client ID<input name="clientId" autocomplete="off" placeholder="${esc(saved(mp.clientId,mp.clientIdEnd))}"></label>
+  <label>Client Secret<input name="clientSecret" type="password" autocomplete="off" placeholder="${esc(saved(mp.clientSecret,''))}"></label>
+  <p><button type="submit"${busy}>Guardar claves de Mercado Pago</button> <small>El Access Token se valida con Mercado Pago antes de guardar. Están en mercadopago.cl › Tus integraciones › Credenciales de producción.</small></p>
+ </form></section>`;
+}
+async function loadInteg(el){if(!config.isAdmin)return;try{s.integ=await config.call('integraciones',{});s.ierror='';}catch(e){s.ierror='No se pudo leer el estado: '+e.message;}draw(el);}
+function wireInteg(el){
+ const done=(msg,tone)=>{s.ibusy=false;s.imsg=msg;s.itone=tone||'';loadInteg(el);};
+ const lf=el.querySelector('#cf-lark');if(lf)lf.onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(lf));
+  if(!f.appId){s.imsg='Falta el App ID.';s.itone='bad';draw(el);return;}if(!f.appSecret&&!(s.integ&&s.integ.lark&&s.integ.lark.hasSecret)){s.imsg='Falta el App Secret.';s.itone='bad';draw(el);return;}
+  s.ibusy=true;s.imsg='Guardando…';draw(el);try{await config.call('mailLarkSave',{appId:f.appId.trim(),appSecret:(f.appSecret||'').trim(),domain:f.domain});done('Credenciales de Lark guardadas. Ahora pulsa «Conectar cuenta Lark».');}catch(err){done(err.message,'bad');}};
+ const lc=el.querySelector('#cf-lark-conn');if(lc)lc.onclick=async()=>{const w=window.open('about:blank','_blank');s.ibusy=true;draw(el);
+  try{const r=await config.call('mailLarkStart',{redirect:(root.OCGoogleConfig&&root.OCGoogleConfig.endpoint)||''});if(!r.url)throw Error('No llegó el enlace de autorización.');if(w)w.location=r.url;else location.assign(r.url);s.ibusy=false;s.imsg='Acepta en la pestaña de Lark y luego pulsa «Comprobar».';draw(el);}catch(err){if(w)w.close();done(err.message,'bad');}};
+ const re=el.querySelector('#cf-integ-re');if(re)re.onclick=()=>{s.imsg='';s.integ=null;draw(el);loadInteg(el);};
+ const cp=el.querySelector('#cf-lark-copy');if(cp)cp.onclick=()=>{try{navigator.clipboard.writeText((s.integ.lark||{}).redirectUri||'');cp.textContent='Copiada';}catch(e){}};
+ const mf=el.querySelector('#cf-mp');if(mf)mf.onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(mf));
+  if(!f.accessToken){s.imsg='Para reemplazar claves de Mercado Pago escribe el Access Token (es el que se valida); los demás campos son opcionales.';s.itone='bad';draw(el);return;}
+  s.ibusy=true;s.imsg='Validando con Mercado Pago…';draw(el);try{const r=await config.call('saveMpToken',f);done('Claves de Mercado Pago guardadas'+(r&&r.cuenta?' (cuenta '+r.cuenta+')':'')+'.');}catch(err){done(err.message,'bad');}};
+}
 function parkingCard(){
  const st=config.store?.settings?config.store.settings():{},days=st.parkingDays??30,rate=st.parkingRate??1;
  return `<section class="oc-card"><h2>Costo de estacionamiento</h2><p>Cada auto con más de <b>${esc(days)}</b> días en inventario suma <b>${money(Number(rate))}</b> por día extra a su costo (stock al costo y margen).</p>
@@ -96,6 +146,7 @@ function conceptDialog(el,original){
   catch(err){d.querySelector('[role=status]').textContent=err.message;b.disabled=false;}};
 }
 function wire(el){
+ wireInteg(el);
  const nw=el.querySelector('#cf-socio-new');if(nw)nw.onclick=()=>socioDialog(el,null);
  el.querySelectorAll('[data-cf-socio]').forEach(b=>b.onclick=()=>socioDialog(el,(cache||[]).find(x=>x.socio_id===b.dataset.cfSocio)));
  el.querySelectorAll('[data-cf-pick]').forEach(x=>x.onchange=()=>{s.picks[x.dataset.cfPick]=x.value;});
