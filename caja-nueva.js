@@ -414,34 +414,67 @@ async function linkDialog(el,next,select,onDone){
   d.close();if(onDone)onDone(f);else persist(el,{...next,...f});};
 }
 // Editar todo lo editable: lo ingresado por personas entero; lo del banco / Mercado Pago solo ingreso-egreso, concepto y auto.
-// Dividir pago: N partes que suman exactamente el monto. Cada parte puede ir en el mismo sentido («Entra» en un ingreso)
-// o en el contrario («Sale»: p. ej. la comisión de un link de pago), que resta. La última se completa sola con lo que falta.
+// Dividir pago.
+// · «Separar comisión» (ingresos): el movimiento trae el monto BRUTO pero a la cuenta llega el LÍQUIDO.
+//   Queda «Entra bruto» (la venta) + «Sale comisión» (gasto) = llega líquido. El saldo pasa a ser el líquido.
+// · «Dividir en partes»: N partes que suman el monto; cada una dice si entra o sale. La última se completa sola
+//   (si lo que falta queda al revés, cambia sola de sentido).
 function splitDialog(el,m){
- const total=Number(m.amount);
+ const total=Number(m.amount),isIn=m.direction!==SAL;
+ const comDefault=m.commission>0&&m.commission<total?m.commission:(m.net>0&&m.net<total?total-m.net:0);
  const d=document.createElement('dialog');d.className='oc-dialog';d.dataset.cnDialog='';
- d.innerHTML=`<form><h2>Dividir pago</h2><p>${esc(m.account)} · ${esc(fmtDate(m.date))} · ${esc(m.description)} · <b>${money(total)}</b></p>
-  <p><small>El pago se reemplaza por varias partes (marcadas «✂ 1/3», «✂ 2/3»…) que se asignan por separado: concepto, auto, etc. Solo las partes suman en la caja. Se puede deshacer con «Unir división».</small></p>
-  <p><small><b>Ingreso con comisión</b> (link de pago): pon primero la comisión y márcala «${m.direction===SAL?'Entra':'Sale'}»; la última parte se completa sola con el monto bruto. El saldo de la cuenta no cambia.</small></p>
-  <div class="oc-caja-form"><label>¿En cuántas partes?<input id="cn-sp-n" type="number" min="2" max="20" step="1" value="2" required></label></div>
-  <div id="cn-sp-parts" class="oc-caja-form"></div><p id="cn-sp-sum"></p><p role="status"></p>
+ d.innerHTML=`<form><h2>Dividir pago</h2><p>${esc(m.account)} · ${esc(fmtDate(m.date))} · ${esc(m.description)} · <b>${isIn?'entra':'sale'} ${money(total)}</b></p>
+  ${isIn?`<fieldset class="cn-sp-mode"><label><input type="radio" name="spmode" value="comision"${comDefault||/mercado/i.test(m.account)?' checked':''}> Separar comisión (link de pago)</label> <label><input type="radio" name="spmode" value="partes"${comDefault||/mercado/i.test(m.account)?'':' checked'}> Dividir en partes</label></fieldset>`:''}
+  <div id="cn-sp-com"${isIn?'':' hidden'}>
+   <p><small>El movimiento muestra el monto <b>bruto</b> (lo que pagó el cliente), pero a la cuenta llega el <b>líquido</b>. Se reemplaza por dos movimientos: la venta, que entra completa, y la comisión, que sale como gasto. El saldo de la cuenta queda con el líquido.</small></p>
+   <div class="oc-caja-form"><label>Comisión que se fue<input id="cn-sp-c" type="number" min="1" step="1" inputmode="numeric" value="${comDefault||''}"></label></div>
+   <table class="cn-sp-res"><tr><td>✂ 1/2 · Venta (bruto)</td><td>entra</td><td class="num" id="cn-sp-r1">${money(total)}</td></tr>
+    <tr><td>✂ 2/2 · Comisión</td><td>sale</td><td class="num" id="cn-sp-r2"></td></tr>
+    <tr><th>Llega líquido a la cuenta</th><th></th><th class="num" id="cn-sp-r3"></th></tr></table>
+   ${m.net>0?`<p><small>Mercado Pago informa que llegó ${money(m.net)}${m.commission>0?` (comisión ${money(m.commission)})`:''}.</small></p>`:''}
+  </div>
+  <div id="cn-sp-gen"${isIn?' hidden':''}>
+   <p><small>Se reemplaza por varias partes («✂ 1/3», «✂ 2/3»…) que se asignan por separado. Cada parte dice si <b>entra</b> o <b>sale</b>; en total deben dar lo mismo que el movimiento. La última se completa sola.</small></p>
+   <div class="oc-caja-form"><label>¿En cuántas partes?<input id="cn-sp-n" type="number" min="2" max="20" step="1" value="2"></label></div>
+   <div id="cn-sp-parts" class="oc-caja-form"></div>
+  </div>
+  <p id="cn-sp-sum"></p><p><small>Se puede deshacer con «Unir división».</small></p><p role="status"></p>
   <button type="submit">Dividir</button> <button type="button" id="cn-cancel">Cancelar</button></form>`;
  document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();d.querySelector('#cn-cancel').onclick=()=>d.close();
- const box=d.querySelector('#cn-sp-parts'),nIn=d.querySelector('#cn-sp-n'),sumEl=d.querySelector('#cn-sp-sum'),btn=d.querySelector('[type=submit]');
- const inputs=()=>[...box.querySelectorAll('input')];
- const sign=i=>{const x=box.querySelectorAll('select')[i];return x&&x.value==='-'?-1:1;};
+ const $=q=>d.querySelector(q),box=$('#cn-sp-parts'),nIn=$('#cn-sp-n'),sumEl=$('#cn-sp-sum'),btn=$('[type=submit]'),cIn=$('#cn-sp-c');
+ const mode=()=>isIn?(d.querySelector('[name=spmode]:checked')||{}).value:'partes';
+ const dirTxt=sg=>(sg>0)===isIn?'entra':'sale';
+ const inputs=()=>[...box.querySelectorAll('input')],sels=()=>[...box.querySelectorAll('select')];
+ const sign=i=>sels()[i].value==='-'?-1:1;
  const signed=()=>inputs().map((x,i)=>sign(i)*(Number(x.value)||0));
- const paint=()=>{const xs=inputs(),last=xs[xs.length-1],rest=xs.slice(0,-1).reduce((a,x,i)=>a+sign(i)*(Number(x.value)||0),0);last.value=String(total-rest);
-  const ok=xs.every(i=>Number.isSafeInteger(Number(i.value))&&Number(i.value)>0);
-  sumEl.innerHTML=`Suma ${money(signed().reduce((a,b)=>a+b,0))} de ${money(total)} ${ok?'<b class="cn-ok">· cuadra</b>':'<b class="cn-bad">· cada parte debe ser mayor que cero (la última se completa sola)</b>'}`;btn.disabled=!ok;};
+ let parts=null;
+ const paint=()=>{
+  $('#cn-sp-com').hidden=mode()!=='comision';$('#cn-sp-gen').hidden=mode()!=='partes';
+  if(mode()==='comision'){
+   const c=Number(cIn.value),ok=Number.isSafeInteger(c)&&c>0&&c<total;
+   $('#cn-sp-r2').textContent=ok?money(c):'—';$('#cn-sp-r3').textContent=ok?money(total-c):'—';
+   parts=ok?[total,-c]:null;
+   sumEl.innerHTML=ok?(m.net>0&&total-c!==m.net?`<b class="cn-bad">· ojo: Mercado Pago dice que llegó ${money(m.net)}, no ${money(total-c)}</b>`:'<b class="cn-ok">· listo</b>'):'<b class="cn-bad">· escribe la comisión (mayor que cero y menor que el monto)</b>';
+  }else{
+   const xs=inputs();if(!xs.length){parts=null;btn.disabled=true;return;}
+   const last=xs.length-1,rest=xs.slice(0,-1).reduce((a,x,i)=>a+sign(i)*(Number(x.value)||0),0),falta=total-rest;
+   sels()[last].value=falta<0?'-':'+';xs[last].value=String(Math.abs(falta));
+   const sg=signed(),ok=xs.every(x=>Number.isSafeInteger(Number(x.value))&&Number(x.value)>0)&&sg.some(v=>v>0);
+   box.querySelectorAll('.cn-sp-dir').forEach((t,i)=>t.textContent=dirTxt(sg[i]||1));
+   parts=ok?sg:null;
+   const ent=sg.filter(v=>v>0).reduce((a,b)=>a+b,0),sal=-sg.filter(v=>v<0).reduce((a,b)=>a+b,0);
+   sumEl.innerHTML=`${isIn?'Entra':'Sale'} ${money(ent)}${sal?` · ${isIn?'sale':'entra'} ${money(sal)}`:''} = ${money(total)} ${ok?'<b class="cn-ok">· cuadra</b>':'<b class="cn-bad">· cada parte debe ser mayor que cero</b>'}`;
+  }
+  btn.disabled=!parts;};
  const build=()=>{const n=Math.max(2,Math.min(20,Math.floor(Number(nIn.value)||2))),each=Math.floor(total/n);
-  const same=m.direction===SAL?'Sale':'Entra',other=m.direction===SAL?'Entra':'Sale';
-  box.innerHTML=Array.from({length:n},(_,i)=>`<label>Parte ${i+1}${i===n-1?' (se completa sola)':''}<span class="cn-sp-row"><select aria-label="Sentido de la parte ${i+1}"${i===n-1?' disabled':''}><option value="+">${same}</option><option value="-">${other} (resta)</option></select><input type="number" min="1" step="1" inputmode="numeric" value="${each}"${i===n-1?' readonly':''}></span></label>`).join('');
-  inputs().slice(0,-1).forEach(i=>i.oninput=paint);box.querySelectorAll('select').forEach(x=>x.onchange=paint);paint();};
- nIn.oninput=build;build();
- d.querySelector('form').onsubmit=async e=>{e.preventDefault();const st=d.querySelector('[role=status]'),parts=signed();
-  if(parts.reduce((a,b)=>a+b,0)!==total||inputs().some(x=>!(Number(x.value)>0))||!parts.some(x=>x>0)){st.textContent='Las partes deben sumar exactamente el total (las de sentido contrario restan).';return;}
+  const ent=isIn?'+':'-',sal=isIn?'-':'+';
+  box.innerHTML=Array.from({length:n},(_,i)=>`<label>Parte ${i+1}${i===n-1?' (se completa sola)':''}<span class="cn-sp-row"><select aria-label="Parte ${i+1}: entra o sale"${i===n-1?' disabled':''}><option value="${ent}">Entra</option><option value="${sal}">Sale</option></select><input type="number" min="1" step="1" inputmode="numeric" value="${each}"${i===n-1?' readonly':''}></span></label>`).join('');
+  inputs().slice(0,-1).forEach(x=>x.oninput=paint);sels().forEach(x=>x.onchange=paint);paint();};
+ nIn.oninput=build;cIn.oninput=paint;d.querySelectorAll('[name=spmode]').forEach(r=>r.onchange=paint);build();
+ d.querySelector('form').onsubmit=async e=>{e.preventDefault();paint();const st=$('[role=status]');if(!parts)return;
   btn.disabled=true;st.textContent='Dividiendo…';
-  try{const kids=await config.splitMovement(m,parts);removeMovement(m.id);s.sel.delete(m.id);addMovements(kids);d.close();s.message=`Pago dividido en ${kids.length} partes: asígnalas como cualquier movimiento.`;draw(el);}
+  try{const kids=await config.splitMovement(m,parts,mode());removeMovement(m.id);s.sel.delete(m.id);addMovements(kids);d.close();
+   s.message=mode()==='comision'?`Separado: entra la venta ${money(total)} y sale la comisión ${money(-parts[1])}. Asigna la comisión como gasto.`:`Pago dividido en ${kids.length} partes: asígnalas como cualquier movimiento.`;draw(el);}
   catch(err){st.textContent=err.message;btn.disabled=false;}};
 }
 function editDialog(el,m){

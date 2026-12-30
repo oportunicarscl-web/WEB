@@ -852,7 +852,13 @@ function ocMovSplit_(p,actor){
  if(parts.some(x=>!Number.isSafeInteger(x)||x===0))throw Error('Cada parte debe ser un monto distinto de cero.');
  if(parts.some(x=>x<0)&&['ENTRADA','SALIDA'].indexOf(String(r.direccion))<0)throw Error('Define si el movimiento es ingreso o egreso antes de dividirlo con partes de signo contrario.');
  if(!parts.some(x=>x>0))throw Error('Al menos una parte debe ir en el mismo sentido del movimiento.');
- if(parts.reduce((a,b)=>a+b,0)!==total)throw Error('Las partes deben sumar exactamente '+total+' (las de sentido contrario restan).');
+ // «comision»: el movimiento trae el BRUTO y a la cuenta llegó el LÍQUIDO. Partes = [+bruto, −comisión]:
+ // entra la venta completa y sale la comisión; el total pasa a ser el líquido (lo que de verdad llegó).
+ const comision=p.mode==='comision';
+ if(comision){
+  if(String(r.direccion)!=='ENTRADA')throw Error('Separar comisión es solo para ingresos.');
+  if(parts.length!==2||parts[0]!==total||!(parts[1]<0)||-parts[1]>=total)throw Error('La comisión debe ser mayor que cero y menor que '+total+'.');
+ }else if(parts.reduce((a,b)=>a+b,0)!==total)throw Error('Las partes deben sumar exactamente '+total+' (las de sentido contrario restan).');
  const opuesto=String(r.direccion)==='ENTRADA'?'SALIDA':'ENTRADA';
  if(r.prestamo_id||r.socio||r.aporte_id)throw Error('Deshaz la asignación de aporte o préstamo antes de dividir.');
  try{if(ocTable_('OC_FINANZAS_ID','IMPUTACIONES_SUELDO').rows.some(x=>ocProd_(x)&&String(x.movimiento_id)===String(r.movimiento_id)))throw Error('IMP');}catch(e){if(e.message==='IMP')throw Error('Quita la imputación en Liquidaciones antes de dividir.');}
@@ -861,14 +867,14 @@ function ocMovSplit_(p,actor){
  const out=parts.map((monto,i)=>{
   const id=base+'-D'+(i+1)+tag,contra=monto<0,keepConcept=keepBase&&!contra;monto=Math.abs(monto);
   const row={movimiento_id:id,cuenta_id:r.cuenta_id,fecha_operacion:r.fecha_operacion,fecha_original:r.fecha_original||'',moneda:r.moneda||'CLP',direccion:contra?opuesto:(r.direccion||''),monto:monto,
-   descripcion:'✂ '+(i+1)+'/'+n+' · '+desc,referencia:base,hash_origen:'DIV|'+id,ambiente:'PRODUCCION',estado_registro:'ACTIVO',origen:'CALCULO',calidad:r.calidad||'',
+   descripcion:'✂ '+(i+1)+'/'+n+' · '+(comision?(contra?'Comisión · ':'Venta (bruto) · '):'')+desc,referencia:base,hash_origen:'DIV|'+id,ambiente:'PRODUCCION',estado_registro:'ACTIVO',origen:'CALCULO',calidad:r.calidad||'',
    monto_confirmado:r.monto_confirmado||'NO',incluir_en_saldo:r.incluir_en_saldo||'NO',tipo_fuente:r.tipo_fuente||'',estado_fuente:r.estado_fuente||'',estado_importacion:'DIVISION',
    concepto_id:keepConcept?r.concepto_id:'',concepto_nombre:keepConcept?r.concepto_nombre:'',concepto_version:keepConcept?r.concepto_version:'',categoria:keepConcept?r.categoria:'',naturaleza:keepConcept?r.naturaleza:'',tipo_costo:keepConcept?r.tipo_costo:'',recurrente:keepConcept?r.recurrente:'',operacion_auto:keepConcept?r.operacion_auto:'',vehiculo_id:'',
-   estado_clasificacion:!keepConcept?'PENDIENTE':r.operacion_auto?'POR_ASIGNAR_AUTO':'CLASIFICADO',observacion:'División '+(i+1)+' de '+n+' de '+base,version:1,created_at:now,created_by:actor.id,updated_at:now,updated_by:actor.id};
+   estado_clasificacion:!keepConcept?'PENDIENTE':r.operacion_auto?'POR_ASIGNAR_AUTO':'CLASIFICADO',observacion:(comision?(contra?'Comisión':'Monto bruto')+' separado de ':'División '+(i+1)+' de '+n+' de ')+base,version:1,created_at:now,created_by:actor.id,updated_at:now,updated_by:actor.id};
   Object.keys(row).forEach(k=>{if(t.headers.indexOf(k)<0)delete row[k];});
   return row;
  });
- osAudit_(actor,'DIVIDIR_MOVIMIENTO','MOVIMIENTOS_BANCARIOS',base,{monto:total,partes:parts,ids:out.map(x=>x.movimiento_id)});
+ osAudit_(actor,comision?'SEPARAR_COMISION':'DIVIDIR_MOVIMIENTO','MOVIMIENTOS_BANCARIOS',base,{monto:total,partes:parts,modo:comision?'comision':'partes',ids:out.map(x=>x.movimiento_id)});
  out.forEach(row=>{ocPatchRow_(t,t.sheet.getLastRow()+1,row);});
  const pp=ocBump_(r,actor,{estado_registro:'ANULADO'});if(t.headers.indexOf('observacion')>=0)pp.observacion='DIVIDIDO en '+n+' partes';
  ocPatchRow_(t,r._row,pp);
