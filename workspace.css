@@ -358,3 +358,14 @@ body.workspace-open{
 .oc-dialog .cn-sp-row{display:flex;gap:6px;align-items:center}.oc-dialog .cn-sp-row select{flex:0 0 auto;max-width:9.5em}.oc-dialog .cn-sp-row input{flex:1 1 auto;min-width:0}
 .oc-dialog .cn-sp-mode{border:0;padding:0;margin:8px 0;display:flex;gap:16px;flex-wrap:wrap}.oc-dialog .cn-sp-res{width:100%;border-collapse:collapse;margin:8px 0}.oc-dialog .cn-sp-res td,.oc-dialog .cn-sp-res th{padding:4px 6px;border-bottom:1px solid #0001;text-align:left}.oc-dialog .cn-sp-res .num{text-align:right;font-variant-numeric:tabular-nums}
 .oc-dialog .cn-sp-mode label{display:flex;align-items:center;gap:6px;cursor:pointer}.oc-dialog .cn-sp-mode input[type=radio]{width:auto;min-height:0;height:auto;margin:0;padding:0;border:0;box-shadow:none;background:none}
+/* Caja histórica: encabezado con mes y saldo objetivo por cuenta */
+#oc-workspace .cn-hist-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+#oc-workspace .cn-hist-head h2{margin:2px 0 4px}
+#oc-workspace .cn-hist-count{margin:0;font-size:14px}
+#oc-workspace .cn-hist-count b{font-size:18px}
+#oc-workspace .cn-month{display:flex;flex-direction:column;gap:4px;font-size:12px}
+#oc-workspace .cn-month select{padding:9px 10px;min-width:240px;border:1px solid #b4935f;background:#fffaf2;font:inherit}
+#oc-workspace .cn-target{border-top:1px dashed #c9b48e;padding-top:6px;margin-top:2px;display:flex;flex-direction:column;gap:2px}
+#oc-workspace .cn-target b{font-size:1.05rem}
+#oc-workspace .cn-target.cn-ok b,#oc-workspace .cn-target.cn-ok small:last-child{color:#2f6b3b}
+#oc-workspace .cn-target.cn-bad small:last-child{color:#a23b2a;font-weight:600}

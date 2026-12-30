@@ -52,7 +52,27 @@ function findMatches(list){
  }
  return out;
 }
-const api={missing,isComplete,balances,findMatches,isNew,inRange,movementBalance};
+// ---------- Caja histórica por mes ----------
+const monthOf=d=>String(d||'').slice(0,7);
+const monthEnd=ym=>{const y=Number(ym.slice(0,4)),m=Number(ym.slice(5,7));return new Date(Date.UTC(y,m,0)).toISOString().slice(0,10);};
+// Saldo de partida de la cartola (antes de su primera línea) y saldo real al cierre de un día, a partir de saldo_cartola.
+function cartolaRows(a,movements){return movements.map((m,i)=>({m,i})).filter(({m})=>m.accountId===a.id&&m.date&&Number.isFinite(m.bankBalance)&&Number.isFinite(m.amount)&&(m.direction===ENT||m.direction===SAL)).sort((x,y)=>x.m.date.localeCompare(y.m.date)||x.i-y.i).map(x=>x.m);}
+function cartolaOpening(rows){if(!rows.length)return null;const day=rows[0].date,same=rows.filter(m=>m.date===day),after=new Set(same.map(m=>m.bankBalance));
+ const firsts=same.filter(m=>!after.has(m.bankBalance-signed(m)));const f=firsts[0]||same[0];return f.bankBalance-signed(f);}
+function cartolaAt(rows,end){const prior=rows.filter(m=>m.date<=end);if(!prior.length)return rows.length?cartolaOpening(rows):null;
+ const day=prior[prior.length-1].date,same=prior.filter(m=>m.date===day),prev=new Set(same.map(m=>m.bankBalance-signed(m)));
+ const last=same.filter(m=>!prev.has(m.bankBalance));return (last[last.length-1]||same[same.length-1]).bankBalance;}
+// Por cuenta, al cierre de un mes (o del corte): saldo calculado con lo completo, saldo real al que hay que llegar y lo pendiente del mes.
+function histMonth(a,movements,ym,start){
+ const end=ym?(monthEnd(ym)<start?monthEnd(ym):start):start,rows=cartolaRows(a,movements),base=rows.length?cartolaOpening(rows):0;
+ const upto=movements.filter(m=>m.accountId===a.id&&m.date&&m.date<=end);
+ const computed=base+upto.filter(isComplete).reduce((s,m)=>s+signed(m),0);
+ const target=end===start&&a.opening!==null&&a.opening!==undefined?a.opening:(rows.length&&(rows[rows.length-1].date>end||monthOf(rows[rows.length-1].date)===monthOf(end))&&rows[0].date<=end?cartolaAt(rows,end):null);
+ const inMonth=movements.filter(m=>m.accountId===a.id&&(ym?monthOf(m.date)===ym:(!m.date||m.date<=start)));
+ const pend=inMonth.filter(m=>!isComplete(m)&&!isQuickOpen(m));
+ return {end,computed,target,gap:target===null?null:target-computed,pending:{count:pend.length,sum:pend.reduce((s,m)=>s+(Number.isFinite(m.amount)?m.amount:0),0)},n:inMonth.length};
+}
+const api={missing,isComplete,balances,findMatches,isNew,inRange,movementBalance,histMonth,cartolaAt,cartolaOpening,cartolaRows,monthEnd};
 if(typeof module!=='undefined')module.exports=api;
 if(!root.document)return;
 
@@ -127,13 +147,15 @@ function accountBalances(){
  });
 }
 // Cuentas que nacen con la caja cuadrada: no se muestran en Caja histórica.
-const HIST_HIDDEN=/^(security empresa|banco (de )?chile)$/i;
+const HIST_HIDDEN=/^(security empresa|banco (de )?chile|bice|banco bice)$/i;
 const isOff=id=>!!(s&&s.off&&s.off.has(String(id)));
 const cardAttr=a=>`class="cn-card ${isOff(a.id)?'cn-off':'cn-sel'}" data-acc="${esc(a.id)}" role="button" tabindex="0" aria-pressed="${isOff(a.id)?'false':'true'}" title="Filtrar por ${esc(a.name)}"`;
 function accountCard(a,bl){
  if(mode==='hist'){
-  const gap=a.opening===null?null:a.opening-bl.computed,pend=bl.pending.count?`<small class="oc-warn-text">${bl.pending.count} por completar · ${money(bl.pending.sum)}</small>`:'<small>Todo al día</small>';
-  return `<article ${cardAttr(a)}><small>${esc(a.name)}</small><strong>${money(bl.computed)}</strong><small>Según lo registrado hasta el ${esc(fmtDate(start))}</small>${a.opening!==null?`<small>Saldo real al ${esc(fmtDate(start))}: <b>${money(a.opening)}</b></small><small>${gap===0?'Historia completa':'Falta reconstruir '+money(gap)}</small>`:''}${pend}</article>`;
+  const h=histMonth(a,s.movements,s.hm,start),ok=h.gap===0;
+  return `<article ${cardAttr(a)}><small>${esc(a.name)}</small><strong>${money(h.computed)}</strong><small>Calculado al ${esc(fmtDate(h.end))}</small>
+   <div class="cn-target${h.target===null?'':ok?' cn-ok':' cn-bad'}"><small>Saldo al que hay que llegar</small><b>${h.target===null?'Sin cartola de ese mes':money(h.target)}</b>${h.target===null?'':`<small>${ok?'✓ Cuadrado':'Diferencia '+money(h.gap)}</small>`}</div>
+   ${h.pending.count?`<small class="oc-warn-text">${h.pending.count} por completar · ${money(h.pending.sum)}</small>`:'<small>Nada por completar</small>'}</article>`;
  }
  if(/mercado/i.test(a.name)){const mb=movementBalance(a,s.movements,start),real=realMp(a);return `<article ${cardAttr(a)}><small>${esc(a.name)}</small><strong>${mb?money(mb.value):'Sin saldo inicial'}</strong>${real!==null?`<small class="cn-mp-real${mb&&mb.value===real?' cn-ok':''}">${money(real)}</small>`:''}</article>`;}
  const pend=bl.pending.count?`<small class="oc-warn-text">${bl.pending.count} por completar · ${money(bl.pending.sum)}</small>`:'<small>Todo al día</small>';
@@ -229,8 +251,19 @@ async function cashSubmit(el,form){
   if(link&&saved[0]){const m=s.movements.find(x=>x.id===saved[0].id)||saved[0];linkDialog(el,root.OCCaja.classify(m,C,null,s.inventory.map(x=>({...x,id:x.id}))));}
  }catch(e){s.busy=false;s.message=e.message;s.err=e.message;draw(el);}
 }
+// Encabezado de Caja histórica: hasta qué fecha, cuánto falta por completar y el selector de mes (con su estado de cuadre).
+function histHead(infos){
+ const ids=new Set(infos.map(a=>String(a.id))),mine=s.movements.filter(m=>ids.has(String(m.accountId))&&(!m.date||m.date<=start));
+ const todoAll=mine.filter(m=>!isComplete(m)&&!isQuickOpen(m)).length;
+ const months=[...new Set(mine.map(m=>monthOf(m.date)).filter(Boolean))].sort();
+ const MES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'],lab=ym=>MES[Number(ym.slice(5,7))-1]+' '+ym.slice(0,4);
+ const status=ym=>{const hs=infos.map(a=>histMonth(a,s.movements,ym,start)).filter(h=>h.n||h.target!==null);const pend=hs.reduce((x,h)=>x+h.pending.count,0),bad=hs.some(h=>h.target!==null&&h.gap!==0),unk=hs.some(h=>h.n&&h.target===null);
+  return pend?`${pend} por completar`:bad?'no cuadra':unk?'sin saldo para comparar':'✓ cerrado';};
+ return `<div class="cn-hist-head"><div><p class="oc-eyebrow">CAJA HISTÓRICA</p><h2>Hasta el ${esc(fmtDate(start))}</h2><p class="cn-hist-count"><b>${todoAll}</b> movimientos importados por completar</p></div>
+  <label class="cn-month">Mes<select id="cn-hm"><option value="">Todos los meses</option>${months.map(ym=>`<option value="${ym}"${s.hm===ym?' selected':''}>${lab(ym)} · ${esc(status(ym))}</option>`).join('')}</select></label></div>`;
+}
 function draw(el){
- const hist=mode==='hist',infos=accountsInfo().filter(a=>!hist||!HIST_HIDDEN.test(a.name)),bal=balances(infos,s.movements,start,mode),all=s.movements.filter(m=>inRange(m,start,mode)&&!isOff(m.accountId));
+ const hist=mode==='hist',infos=accountsInfo().filter(a=>!hist||!HIST_HIDDEN.test(a.name)),bal=balances(infos,s.movements,start,mode),histIds=new Set(infos.map(a=>String(a.id))),all=s.movements.filter(m=>inRange(m,start,mode)&&!isOff(m.accountId)&&(!hist||histIds.has(String(m.accountId)))&&(!hist||!s.hm||monthOf(m.date)===s.hm));
  const byDate=(a,b)=>(b.date||'').localeCompare(a.date||'');
  const todo=all.filter(m=>!isComplete(m)&&!isQuickOpen(m)).sort(byDate),done=all.filter(isComplete).sort(byDate),quick=all.filter(isQuickOpen).sort(byDate);
  const tabs=s.tab;if(!tabs[mode])tabs[mode]=todo.length?'completar':'movimientos';
@@ -240,7 +273,7 @@ function draw(el){
  const balOf=m=>bal[m.accountId];
  const needSetup=!hist&&infos.some(a=>a.opening===null);
  const completable=todo.filter(m=>{const x=missing(m);return x.length===1&&x[0]==='Importe';});
- const head=hist?`<p class="oc-eyebrow">CAJA HISTÓRICA · HASTA EL ${esc(fmtDate(start))}</p><h2>Reconstruye el pasado, sin apuro.</h2><p>Mismos movimientos y mismas reglas que Caja y bancos. El saldo de cada cuenta es lo que suman los movimientos ya registrados correctamente; cuando la historia esté completa debe coincidir con el saldo real del ${esc(fmtDate(start))}.</p>`:`<p class="oc-eyebrow">CAJA Y BANCOS · DESDE ${esc(fmtDate(start))}</p><h2>Saldo exacto, movimiento a movimiento.</h2><p>Los saldos iniciales al ${esc(fmtDate(start))} son definitivos. Un movimiento mueve el saldo cuando tiene fecha, ingreso o egreso, concepto, auto (si es de auto) e importe confirmado.</p>`;
+ const head=hist?histHead(infos):`<p class="oc-eyebrow">CAJA Y BANCOS · DESDE ${esc(fmtDate(start))}</p><h2>Saldo exacto, movimiento a movimiento.</h2><p>Los saldos iniciales al ${esc(fmtDate(start))} son definitivos. Un movimiento mueve el saldo cuando tiene fecha, ingreso o egreso, concepto, auto (si es de auto) e importe confirmado.</p>`;
  el.innerHTML=`${head}
  ${needSetup&&config.saveBalance?`<div class="oc-notice"><strong>Faltan saldos iniciales</strong><p>Se fijan una sola vez y no se pueden modificar.</p><button id="cn-setup">Fijar saldos iniciales</button></div>`:''}
  ${s.message?`<p role="status">${esc(s.message)}</p>`:''}
@@ -289,6 +322,7 @@ async function run(el,m,fn){
 function wire(el){
  const cf=el.querySelector('#cn-cash');if(cf){cf.onsubmit=e=>{e.preventDefault();cashSubmit(el,cf);};const dsel=cf.querySelector('[name=direction]');dsel.onchange=()=>{s.cashForm=Object.fromEntries(new FormData(cf));draw(el);};}
  el.querySelectorAll('[data-cn-tab]').forEach(b=>b.onclick=()=>{s.tab[mode]=b.dataset.cnTab;s.limit=80;draw(el);});
+ const hm=el.querySelector('#cn-hm');if(hm)hm.onchange=()=>{s.hm=hm.value;s.tab.hist='';s.limit=80;s.sel.clear();draw(el);};
  const more=el.querySelector('#cn-more');if(more)more.onclick=()=>{s.limit+=100;draw(el);};
  ['#cn-all','#cn-all2'].forEach(id=>{const b=el.querySelector(id);if(b)b.onclick=()=>{s.limit=1e9;draw(el);};});
  const q=el.querySelector('#cn-q');if(q){q.oninput=()=>{s.q=q.value;const pos=q.selectionStart;draw(el);const n=el.querySelector('#cn-q');if(n){n.focus();try{n.setSelectionRange(pos,pos);}catch{}}};}
