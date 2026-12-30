@@ -405,6 +405,9 @@ export function crearEntorno(opciones) {
   };
 
   const Utilities = {
+    // Memoria por solicitud: sobrevive a las repeticiones de ejecutar() (cada consulta externa repite la acción completa).
+    // Solo guarda si la vuelta no tiene hojas ni respuestas pendientes, para no recordar un resultado armado con datos incompletos.
+    ocMemo: { get: k => { const v = respuestas.get('\u0000memo:' + k); return v === undefined ? null : v; }, put: (k, v) => { if (!capa.faltanHojas.size && !capa.faltan.length) respuestas.set('\u0000memo:' + k, v); } },
     formatDate: (d, tz, p) => formatDate(d, tz, p),
     getUuid() { if (uuidPos >= uuids.length) uuids.push(crypto.randomUUID()); return uuids[uuidPos++]; },
     sleep() {},

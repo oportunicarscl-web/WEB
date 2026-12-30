@@ -1576,6 +1576,12 @@ function ocMailExtra_(p,actor){
 // Arma el correo: formato '2' = informe semanal 2.0 (con saldo real de Mercado Pago desde su API y cartola de BICE).
 // tipo 'MENSUAL' = cierre del mes anterior (informes-core.js › computeMensual).
 function ocMailBuild_(cfg,tipo){
+ // En Supabase cada envío externo (Lark) repite la acción: el informe ya armado se reutiliza para no pasarse del límite de CPU.
+ const memo=Utilities.ocMemo,mk='mail:'+(tipo||'')+':'+JSON.stringify(cfg);
+ if(memo){const m=memo.get(mk);if(m)return m;const r=ocMailBuildNow_(cfg,tipo);memo.put(mk,r);return r;}
+ return ocMailBuildNow_(cfg,tipo);
+}
+function ocMailBuildNow_(cfg,tipo){
  const loaded=osLoad_({id:'correos',name:'sistema'}),D=OCCorreoCore.prepare(loaded),today=ocToday_();
  if(tipo==='MENSUAL'||cfg.formato!=='1'&&typeof OCInformes!=='undefined'){
   const refs={},mp=(loaded.accounts||[]).filter(a=>/mercado/i.test(String(a.nombre||'')))[0];
@@ -1677,8 +1683,8 @@ function enviarCorreosProgramados(){
    ocMailProps_().setProperty(OC_MAIL_LAST,JSON.stringify({day:now.day,at:new Date().toISOString()}));
    try{ocMailDeliver_(cfg,to,'AUTO','programado','SEMANAL');out.enviado=true;}catch(e){out.error=e.message;}
   }
-  // Informe mensual: primer lunes de cada mes (cierre del mes anterior).
-  if(OCCorreoCore.dueMensual&&OCCorreoCore.dueMensual(cfg,now,ocMailJson_(OC_MAIL_LAST_M,null))){
+  // Informe mensual: primer lunes de cada mes (cierre del mes anterior). Si ya salió el semanal en esta vuelta, el mensual sale en la siguiente hora (límite de CPU por ejecución).
+  if(!out.enviado&&OCCorreoCore.dueMensual&&OCCorreoCore.dueMensual(cfg,now,ocMailJson_(OC_MAIL_LAST_M,null))){
    ocMailProps_().setProperty(OC_MAIL_LAST_M,JSON.stringify({day:now.day,at:new Date().toISOString()}));
    try{ocMailDeliver_(cfg,to,'AUTO','programado','MENSUAL');out.mensual=true;}catch(e){out.errorMensual=e.message;}
   }
