@@ -64,8 +64,11 @@ function cartolaAt(rows,end){const prior=rows.filter(m=>m.date<=end);if(!prior.l
  const last=same.filter(m=>!prev.has(m.bankBalance));return (last[last.length-1]||same[same.length-1]).bankBalance;}
 // Por cuenta, al cierre de un mes (o del corte): saldo calculado con lo completo, saldo real al que hay que llegar y lo pendiente del mes.
 function histMonth(a,movements,ym,start){
- const end=ym?(monthEnd(ym)<start?monthEnd(ym):start):start,rows=cartolaRows(a,movements),base=rows.length?cartolaOpening(rows):0;
- const upto=movements.filter(m=>m.accountId===a.id&&m.date&&m.date<=end);
+ const end=ym?(monthEnd(ym)<start?monthEnd(ym):start):start,rows=cartolaRows(a,movements),from=ym?ym+'-01':'';
+ // Cada mes se cierra solo: parte del saldo real de la cartola al cierre del mes anterior (si la hay), así un mes previo incompleto no lo arrastra.
+ const prevReal=ym&&rows.length&&rows[0].date<from?cartolaAt(rows,(()=>{const d=new Date(from+'T00:00:00Z');d.setUTCDate(0);return d.toISOString().slice(0,10);})()):null;
+ const base=prevReal!==null?prevReal:(rows.length?cartolaOpening(rows):0);
+ const upto=movements.filter(m=>m.accountId===a.id&&m.date&&m.date<=end&&(prevReal===null||m.date>=from));
  const computed=base+upto.filter(isComplete).reduce((s,m)=>s+signed(m),0);
  const target=end===start&&a.opening!==null&&a.opening!==undefined?a.opening:(rows.length&&(rows[rows.length-1].date>end||monthOf(rows[rows.length-1].date)===monthOf(end))&&rows[0].date<=end?cartolaAt(rows,end):null);
  const inMonth=movements.filter(m=>m.accountId===a.id&&(ym?monthOf(m.date)===ym:(!m.date||m.date<=start)));
