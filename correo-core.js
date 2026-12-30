@@ -30,7 +30,7 @@ const pct=v=>Number.isFinite(v)?(Math.round(v*10)/10).toString().replace('.',','
 const plural=(n,a,b)=>n===1?a:b;
 
 // ---------- Configuración ----------
-function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'GMAIL',formato:'2',mensual:{enabled:false,subject:'Oportunicars · Cierre mensual'},sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
+function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'LARK',formato:'2',mensual:{enabled:false,subject:'Oportunicars · Cierre mensual'},sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
 const EMAIL=/^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
 // Valida y normaliza (la usan el backend al guardar y la web antes de enviar).
 function normalize(input){
@@ -47,7 +47,7 @@ function normalize(input){
  out.subject=String(c.subject||'').trim().slice(0,120)||defaults().subject;
  out.note=String(c.note||'').trim().slice(0,600);
  // Costo de capital: tasa anual (%) sobre lo invertido en cada auto propio mientras está en stock.
- if(['GMAIL','LARK'].indexOf(c.channel)<0)throw Error('Canal de envío inválido.');out.channel=c.channel;
+ out.channel='LARK'; // los correos salen solo por Lark (Gmail se retiró)
  // Formato del correo: '2' = informe semanal 2.0 (informes-core.js); '1' = resumen anterior.
  out.formato=c.formato==='1'?'1':'2';
  const rate=Number(String(c.capitalRate).replace(',','.'));if(!Number.isFinite(rate)||rate<0||rate>100)throw Error('Tasa de costo de capital inválida (0 a 100 %).');out.capitalRate=Math.round(rate*100)/100;
@@ -81,7 +81,7 @@ function nextRunMensual(cfg,now,last){
  if(!cfg||!cfg.mensual||!cfg.mensual.enabled)return null;
  for(let k=0;k<40;k++){
   const day=addDays(now.day,k),probe=k===0&&now.hour>cfg.hour?now:{day,hour:cfg.hour};
-  if(dueMensual(cfg,probe,last)){const mc=mesCerrado(day);return {day,hour:probe.hour,month:mc,label:'lunes '+dm(day)+' a las '+String(cfg.hour).padStart(2,'0')+':00 · cierre de '+MESES[Number(mc.slice(5,7))-1]+(probe===now?' · sale en la próxima hora':'')};}
+  if(dueMensual(cfg,probe,last)){const mc=mesCerrado(day),h=cfg.enabled&&Number(cfg.weekday)===1?Math.min(23,cfg.hour+1):cfg.hour;return {day,hour:probe.hour,month:mc,label:'lunes '+dm(day)+' a las '+String(h).padStart(2,'0')+':00 · cierre de '+MESES[Number(mc.slice(5,7))-1]+(probe===now?' · sale en la próxima hora':'')};}
  }
  return null;
 }

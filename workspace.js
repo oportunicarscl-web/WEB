@@ -84,7 +84,7 @@
       <nav aria-label="Áreas">${role?'<p class="oc-nav-label">TU ESPACIO</p>'+nav(['gerencial','administrador','finanzas'].includes(role)?'gerencial':'operacional','Resumen')+(jt&&!['gerencial','administrador','finanzas'].includes(role)?nav('negocio','Negocio'):'')+(['gerencial','administrador'].includes(role)?nav('operacional','Seguimiento operacional'):'')+
       '<p class="oc-nav-label">ÁREAS DE TRABAJO</p>'+areas.filter(a=>canAccess(role,a.id)).map(a=>nav(a.id,a.name)).join('')+(admin?nav('rentabilidad','Rentabilidad y control')+nav('liquidaciones','Liquidaciones y pagos fijos')+nav('correos','Correos')+nav('administrar','Administrar'):''):''}</nav>
       <div class="oc-sidebar-bottom"><small>${preview?'VISTA PREVIA · SIN SESIÓN REAL':'Oportunicars · Sistema de Gestión'}</small><button id="oc-signout">Cerrar sesión</button></div></aside>
-      <main class="oc-main"><header class="oc-header"><div><p class="oc-eyebrow">OPORTUNICARS / ${role?roles[role].label.toUpperCase():'ACCESO'}</p><h1 tabindex="-1">${title}</h1></div><span class="oc-status">${session.caja?.connected?'Google conectado':'Conexión de datos pendiente'}</span></header>
+      <main class="oc-main"><header class="oc-header"><div><p class="oc-eyebrow">OPORTUNICARS / ${role?roles[role].label.toUpperCase():'ACCESO'}</p><h1 tabindex="-1">${title}</h1></div><span class="oc-status">${session.caja?.connected?'Sistema conectado':'Conexión de datos pendiente'}</span></header>
       ${preview?'<div class="oc-preview">Vista previa de diseño. Perfil de prueba; sin acceso a cuentas ni datos reales.</div>':''}
       <div id="oc-content">${view==='pendiente'?pending():['operacional','gerencial','negocio'].includes(view)?summary():moduleView()}</div>
 </main>

@@ -1244,7 +1244,7 @@ const pct=v=>Number.isFinite(v)?(Math.round(v*10)/10).toString().replace('.',','
 const plural=(n,a,b)=>n===1?a:b;
 
 // ---------- Configuración ----------
-function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'GMAIL',formato:'2',mensual:{enabled:false,subject:'Oportunicars · Cierre mensual'},sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
+function defaults(){return {enabled:false,frequency:'SEMANAL',weekday:1,hour:8,recipients:[],subject:'Oportunicars · Resumen semanal',note:'',capitalRate:12,channel:'LARK',formato:'2',mensual:{enabled:false,subject:'Oportunicars · Cierre mensual'},sections:SECTIONS.reduce((o,s)=>{o[s[0]]=true;return o;},{}),version:0};}
 const EMAIL=/^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
 // Valida y normaliza (la usan el backend al guardar y la web antes de enviar).
 function normalize(input){
@@ -1261,7 +1261,7 @@ function normalize(input){
  out.subject=String(c.subject||'').trim().slice(0,120)||defaults().subject;
  out.note=String(c.note||'').trim().slice(0,600);
  // Costo de capital: tasa anual (%) sobre lo invertido en cada auto propio mientras está en stock.
- if(['GMAIL','LARK'].indexOf(c.channel)<0)throw Error('Canal de envío inválido.');out.channel=c.channel;
+ out.channel='LARK'; // los correos salen solo por Lark (Gmail se retiró)
  // Formato del correo: '2' = informe semanal 2.0 (informes-core.js); '1' = resumen anterior.
  out.formato=c.formato==='1'?'1':'2';
  const rate=Number(String(c.capitalRate).replace(',','.'));if(!Number.isFinite(rate)||rate<0||rate>100)throw Error('Tasa de costo de capital inválida (0 a 100 %).');out.capitalRate=Math.round(rate*100)/100;
@@ -1295,7 +1295,7 @@ function nextRunMensual(cfg,now,last){
  if(!cfg||!cfg.mensual||!cfg.mensual.enabled)return null;
  for(let k=0;k<40;k++){
   const day=addDays(now.day,k),probe=k===0&&now.hour>cfg.hour?now:{day,hour:cfg.hour};
-  if(dueMensual(cfg,probe,last)){const mc=mesCerrado(day);return {day,hour:probe.hour,month:mc,label:'lunes '+dm(day)+' a las '+String(cfg.hour).padStart(2,'0')+':00 · cierre de '+MESES[Number(mc.slice(5,7))-1]+(probe===now?' · sale en la próxima hora':'')};}
+  if(dueMensual(cfg,probe,last)){const mc=mesCerrado(day),h=cfg.enabled&&Number(cfg.weekday)===1?Math.min(23,cfg.hour+1):cfg.hour;return {day,hour:probe.hour,month:mc,label:'lunes '+dm(day)+' a las '+String(h).padStart(2,'0')+':00 · cierre de '+MESES[Number(mc.slice(5,7))-1]+(probe===now?' · sale en la próxima hora':'')};}
  }
  return null;
 }
@@ -1552,7 +1552,7 @@ if(typeof module!=='undefined')module.exports=api;root.OCCorreoCore=api;
 // Archivo NUEVO en el proyecto Apps Script: 'Correos.gs'. Requiere también 'CorreoCore.gs' (= correo-core.js de la web)
 // y que ocExtra_ (Atajo.gs) llame a ocMailExtra_. El correo se arma con OCCorreoCore.build(): el mismo código de la vista previa.
 // Envío: un disparador cada hora (enviarCorreosProgramados) revisa si es el día y la hora configurados y si ya salió.
-// Canales: GMAIL (MailApp, cuenta Google dueña del script) o LARK (API de Lark Mail con la cuenta Lark que Alex conecte).
+// Canal: LARK (API de Lark Mail con la cuenta Lark que Alex conecte). Gmail se retiró en dic-2026.
 // Onboarding desde la web: «Autorizar Gmail» usa el enlace de autorización del script; Lark usa OAuth y vuelve a doGet.
 // En Supabase (desde dic-2026) MailApp deja el correo en cola (app.correos_salida) y lo envía Apps Script con Gmail
 // (RespaldoSupabase.gs › enviarCorreosSupabase). El historial muestra «En cola» hasta que Apps Script informa el resultado.
@@ -1613,10 +1613,9 @@ function ocMailEnsureTrigger_(){
 }
 function ocMailState_(actor){
  const cfg=ocMailConfig_(),last=ocMailJson_(OC_MAIL_LAST,null),now=ocMailNow_();
- let trigger=false,quota=null,sender='';
- try{trigger=ocMailTrigger_();}catch(e){}
- try{quota=MailApp.getRemainingDailyQuota();}catch(e){}
- try{sender=Session.getEffectiveUser().getEmail();}catch(e){}
+ // En Supabase el envío programado lo dispara el reloj de la base (cada hora); el remitente es la cuenta Lark conectada.
+ let trigger=false;const quota=null,lk=ocLarkGet_(),sender=lk.refresh?(lk.account||'cuenta Lark conectada'):'';
+ try{trigger=ocMailEnSupabase_()||ocMailTrigger_();}catch(e){}
  const lastM=ocMailJson_(OC_MAIL_LAST_M,null);
  return {config:cfg,last:last,lastMensual:lastM,nextMensual:OCCorreoCore.nextRunMensual?OCCorreoCore.nextRunMensual(cfg,now,lastM):null,log:ocMailJson_(OC_MAIL_LOG,[]),next:OCCorreoCore.nextRun(cfg,now,last),trigger:trigger,quota:quota,sender:sender,me:ocMailActorEmail_(actor),now:now,channels:ocMailChannels_()};
 }
@@ -1624,11 +1623,11 @@ function ocMailSave_(p,actor){
  const prior=ocMailConfig_();
  if(Number(prior.version||0)!==Number(p.expectedVersion||0))throw Error('La configuración de correos cambió. Recarga antes de guardar.');
  const cfg=OCCorreoCore.normalize(Object.assign({},p.config||{}));cfg.version=Number(prior.version||0)+1;
- if(cfg.enabled&&cfg.channel==='LARK'&&!ocLarkGet_().refresh)throw Error('Conecta la cuenta Lark antes de activar el envío por Lark.');
+ if(cfg.enabled&&!ocLarkGet_().refresh)throw Error('Conecta la cuenta Lark antes de activar el envío por Lark.');
  osAudit_(actor,'CORREOS_CONFIG','PROPIEDADES',OC_MAIL_CONFIG,{antes:prior,despues:cfg});
  ocMailProps_().setProperty(OC_MAIL_CONFIG,JSON.stringify(cfg));
  const state=ocMailState_(actor);
- if(cfg.enabled){const err=ocMailEnsureTrigger_();if(err)state.warning=err;else state.trigger=true;}
+ if(cfg.enabled&&!ocMailEnSupabase_()){const err=ocMailEnsureTrigger_();if(err)state.warning=err;else state.trigger=true;}
  return state;
 }
 function ocMailActorEmail_(actor){
@@ -1654,16 +1653,8 @@ function ocMailDeliver_(cfg,to,kind,by,tipo){
  try{
   const mail=ocMailBuild_(cfg,tipo);entry.subject=mail.subject;
   const subject=(kind==='PRUEBA'?'[Prueba] ':'')+mail.subject;
-  // Respaldo entre canales: si Gmail no está revisando la cola y Lark está conectado, sale por Lark; si Lark falla, va a la cola de Gmail.
-  const sb=ocMailEnSupabase_(),lk=ocMailLarkInfo_(),larkOk=!!(lk.connected&&lk.hasSecret&&lk.appId),gmailOk=!sb||ocMailGmailCola_().polling;
-  const gmail=()=>{if(sb){MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars',ocLog:entry.at});entry.state='EN_COLA';}else MailApp.sendEmail({to:to.join(','),subject:subject,htmlBody:mail.html,body:mail.text,name:'Oportunicars'});};
-  let ch=cfg.channel==='LARK'?'LARK':'GMAIL';
-  if(ch==='GMAIL'&&!gmailOk&&larkOk){ch='LARK';entry.fallback='Gmail no está activado: salió por Lark.';}
-  entry.channel=ch;
-  if(ch==='LARK'){
-   try{ocLarkSend_(to,subject,mail.html,mail.text);}
-   catch(e){if(!gmailOk)throw e;entry.channel='GMAIL';entry.fallback='Lark falló ('+String(e&&e.message||e).slice(0,120)+'): salió por Gmail.';gmail();}
-  }else gmail();
+  // Los correos salen solo por Lark Mail (Gmail se retiró en dic-2026).
+  entry.channel='LARK';ocLarkSend_(to,subject,mail.html,mail.text);
   entry.ok=true;
  }catch(e){entry.error=String(e&&e.message||e);if(/script\.send_mail|permiso para llamar a MailApp|permission to call MailApp/i.test(entry.error))entry.error='Falta autorizar Gmail: en Correos › Canal de envío pulsa «Autorizar Gmail» con la cuenta dueña del sistema.';}
  const log=ocMailJson_(OC_MAIL_LOG,[]);log.unshift(entry);ocMailProps_().setProperty(OC_MAIL_LOG,JSON.stringify(log.slice(0,30)));
@@ -1711,22 +1702,14 @@ function ocIntegraciones_(){
  const P=k=>{try{return typeof osMpProp_==='function'?osMpProp_(k):(ocMailProps_().getProperty(k)||'');}catch(e){return '';}},end=v=>v?String(v).slice(-4):'';
  const tok=P('MP_ACCESS_TOKEN'),cid=P('MP_CLIENT_ID'),csec=P('MP_CLIENT_SECRET'),pk=P('MP_PUBLIC_KEY');
  const ch=ocMailChannels_();
- return {mp:{token:!!tok,tokenEnd:end(tok),publicKey:!!pk,publicKeyEnd:end(pk),clientId:!!cid,clientIdEnd:end(cid),clientSecret:!!csec,renovable:!!(cid&&csec),lastSync:P('OC_MP_LAST_SYNC')},lark:ch.lark,gmail:ch.gmail,canal:ocMailConfig_().channel||'GMAIL'};
+ return {mp:{token:!!tok,tokenEnd:end(tok),publicKey:!!pk,publicKeyEnd:end(pk),clientId:!!cid,clientIdEnd:end(cid),clientSecret:!!csec,renovable:!!(cid&&csec),lastSync:P('OC_MP_LAST_SYNC')},lark:ch.lark,canal:'LARK'};
 }
 function ocMailChannels_(){
- if(ocMailEnSupabase_())return {gmail:ocMailGmailCola_(),lark:ocMailLarkInfo_()};
+ if(ocMailEnSupabase_())return {lark:ocMailLarkInfo_()};
  const gmail={authorized:null,url:''};
  try{const info=ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL);gmail.authorized=info.getAuthorizationStatus()===ScriptApp.AuthorizationStatus.NOT_REQUIRED;if(!gmail.authorized)gmail.url=String(info.getAuthorizationUrl()||'');}catch(e){gmail.error=String(e.message||e);}
  try{gmail.sender=Session.getEffectiveUser().getEmail();}catch(e){}
  return {gmail:gmail,lark:ocMailLarkInfo_()};
-}
-// Gmail en Supabase: Apps Script consulta la cola cada hora (OC_MAIL_GMAIL_POLL) y devuelve el resultado de cada envío.
-// Se da por operativo si consultó hace menos de 3 horas y el último envío por Gmail no falló.
-function ocMailGmailCola_(){
- const p=ocMailProps_(),poll=p.getProperty('OC_MAIL_GMAIL_POLL')||'',ago=poll?Date.now()-Date.parse(poll):Infinity;
- const last=ocMailJson_(OC_MAIL_LOG,[]).filter(e=>(e.channel||'GMAIL')==='GMAIL'&&e.state!=='EN_COLA')[0]||null;
- const failed=last&&!last.ok?last.error:'';
- return {queue:true,lastPoll:poll,polling:ago<3*3600000,authorized:ago<3*3600000&&!failed,lastError:failed,sender:p.getProperty('OC_MAIL_GMAIL_SENDER')||'oportunicars.cl@gmail.com',editorUrl:'https://script.google.com/home/projects/1N7q4OmrozZ_tjjVJQ6wB_5V1AaUSSHmBdpfIZqA0gp26p35uLPeyk3gG/edit'};
 }
 function ocMailLarkInfo_(){
  const l=ocLarkGet_();

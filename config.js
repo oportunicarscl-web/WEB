@@ -62,14 +62,14 @@ const saved=(has,endv)=>has?'guardada ····'+endv+' · escribe para reemplaza
 function integ(){
  const d=s.integ,busy=s.ibusy?' disabled':'';
  if(!d)return `<section class="oc-card" id="cf-integ"><h2>Claves e integraciones</h2><p>${s.ierror?esc(s.ierror):'Cargando estado de las conexiones…'}</p></section>`;
- const mp=d.mp||{},lk=d.lark||{},gm=d.gmail||{},larkOk=lk.connected&&lk.hasSecret&&lk.appId,gmOk=!gm.queue||gm.polling;
+ const mp=d.mp||{},lk=d.lark||{},larkOk=lk.connected&&lk.hasSecret&&lk.appId;
  return `<section class="oc-card" id="cf-integ"><h2>Claves e integraciones</h2>
  <p>Si cambia una clave, se reemplaza aquí. Los secretos quedan guardados en el sistema y nunca vuelven a mostrarse (solo sus 4 últimos caracteres).</p>
  ${s.imsg?`<p role="status"${s.itone==='bad'?' style="color:#922b24"':''}>${esc(s.imsg)}</p>`:''}
  <h3>Correos</h3>
- <p>Canal elegido: <b>${d.canal==='LARK'?'Lark Mail':'Gmail'}</b> · Gmail ${chipI(gmOk,'operativo','sin activar')} · Lark ${chipI(larkOk,'conectado'+(lk.account?' ('+lk.account+')':''),lk.appId?'falta conectar la cuenta':'sin configurar',lk.appId)}
- ${!gmOk&&!larkOk?'<br><b style="color:#922b24">⚠ Ningún canal puede enviar: los correos programados no saldrán.</b>':(!gmOk||!larkOk)?'<br><small>Si el canal elegido no puede enviar, el correo sale automáticamente por el otro.</small>':''}
- · <a href="?vista=correos">Cambiar canal y destinatarios en Correos</a></p>
+ <p>Los correos salen por <b>Lark Mail</b> · ${chipI(larkOk,'conectado'+(lk.account?' ('+lk.account+')':''),lk.appId?'falta conectar la cuenta':'sin configurar',lk.appId)}
+ ${!larkOk?'<br><b style="color:#922b24">⚠ Lark no está conectado: los correos programados no saldrán.</b>':''}
+ · <a href="?vista=correos">Destinatarios y horarios en Correos</a></p>
  <h4>Lark Mail</h4>
  <form id="cf-lark" class="oc-caja-form">
   <label>App ID<input name="appId" autocomplete="off" value="${esc(lk.appId||'')}" placeholder="cli_…"></label>
@@ -78,8 +78,6 @@ function integ(){
   <p><button type="submit"${busy}>Guardar credenciales de Lark</button> <button type="button" id="cf-lark-conn"${busy}${lk.appId&&lk.hasSecret?'':' disabled title="Guarda primero App ID y App Secret"'}>${lk.connected?'Reconectar cuenta Lark':'Conectar cuenta Lark'}</button> <button type="button" id="cf-integ-re"${busy}>Comprobar</button></p>
  </form>
  <p><small>En la app de Lark (open.larksuite.com › tu app › Seguridad › Redirect URLs) debe estar esta dirección: <code>${esc(lk.redirectUri||'')}</code> <button type="button" id="cf-lark-copy">Copiar</button>. Permisos: <code>${esc(lk.scope||'')}</code>.${lk.connectedAt?' Conectada el '+esc(fmtAt(lk.connectedAt))+'.':''}</small></p>
- <h4>Gmail (oportunicars.cl@gmail.com)</h4>
- <p>Última revisión de la cola: <b>${esc(fmtAt(gm.lastPoll))}</b>${gm.sender?' · remitente '+esc(gm.sender):''}.<br><small>Gmail envía a través de Apps Script con la clave de respaldo. Si esa clave cambia: en Supabase › SQL ejecuta <code>select valor from app.config where clave='respaldo';</code>, pégala en Apps Script › Configuración › Propiedades como <code>OC_RESPALDO_SECRETO</code> y ejecuta <code>activarRespaldoSupabase</code> con la cuenta oportunicars.cl@gmail.com.${gm.editorUrl?' <a href="'+esc(gm.editorUrl)+'" target="_blank" rel="noopener">Abrir Apps Script</a>':''}</small></p>
  <h3>Mercado Pago</h3>
  <p>Access Token ${chipI(mp.token,'guardado ····'+mp.tokenEnd,'falta')} · renovación automática ${chipI(mp.renovable,'activa','sin Client ID/Secret',mp.token)} · última sincronización <b>${esc(fmtAt(mp.lastSync))}</b></p>
  <form id="cf-mp" class="oc-caja-form">
