@@ -261,7 +261,8 @@ function histHead(infos){
  const months=[...new Set(mine.map(m=>monthOf(m.date)).filter(Boolean))].sort();
  const MES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'],lab=ym=>MES[Number(ym.slice(5,7))-1]+' '+ym.slice(0,4);
  const status=ym=>{const hs=infos.map(a=>histMonth(a,s.movements,ym,start)).filter(h=>h.n||h.target!==null);const pend=hs.reduce((x,h)=>x+h.pending.count,0),bad=hs.some(h=>h.target!==null&&h.gap!==0),unk=hs.some(h=>h.n&&h.target===null);
-  return pend?`${pend} por completar`:bad?'no cuadra':unk?'sin saldo para comparar':'✓ cerrado';};
+  const ref=hs.some(h=>h.target!==null);
+  return pend?`${pend} por completar`:bad?'no cuadra':ref?'✓ cerrado':unk?'completo · sin saldo para comparar':'✓ cerrado';};
  return `<div class="cn-hist-head"><div><p class="oc-eyebrow">CAJA HISTÓRICA</p><h2>Hasta el ${esc(fmtDate(start))}</h2><p class="cn-hist-count"><b>${todoAll}</b> movimientos importados por completar</p></div>
   <label class="cn-month">Mes<select id="cn-hm"><option value="">Todos los meses</option>${months.map(ym=>`<option value="${ym}"${s.hm===ym?' selected':''}>${lab(ym)} · ${esc(status(ym))}</option>`).join('')}</select></label></div>`;
 }
